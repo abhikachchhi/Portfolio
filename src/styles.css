@@ -1,7 +1,7 @@
 :root {
   font-family: 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
   color: #f4f0fa;
-  background: #0c0c12;
+  background: #000;
   color-scheme: dark;
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
@@ -28,14 +28,6 @@ a:focus-visible, summary:focus-visible {
   inset: 0;
   overflow: hidden;
   pointer-events: none;
-  background: radial-gradient(ellipse at 78% 29%, #211831 0%, #11101a 46%, #0c0c12 78%);
-}
-
-.sky::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(95deg, #0c0c12a6, #0c0c1210 78%), linear-gradient(0deg, #0c0c12a0, transparent 40%);
 }
 
 .shell {
@@ -46,6 +38,8 @@ a:focus-visible, summary:focus-visible {
   display: flex;
   flex-direction: column;
 }
+
+.shell[hidden] { display: none; }
 
 .site-header, .site-footer {
   display: flex;
@@ -66,7 +60,30 @@ a:focus-visible, summary:focus-visible {
 
 .wordmark-star { color: var(--accent); font-size: 18px; line-height: 1; }
 
-nav { display: flex; gap: 30px; color: var(--muted); font-size: 14px; }
+.profile-links {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.profile-links a {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
+}
+
+.profile-links svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 
 main { flex: 1; }
 
@@ -149,7 +166,6 @@ h2 {
 @media (max-width: 600px) {
   .shell { width: calc(100% - 44px); }
   .site-header { min-height: 70px; }
-  nav { gap: 23px; }
   .intro { padding-block: 88px 72px; }
   .project summary { gap: 10px; }
   .project-title { font-size: 17px; }
