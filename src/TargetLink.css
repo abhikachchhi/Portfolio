@@ -1,0 +1,77 @@
+.target-link {
+  --target-highlight: var(--color-text-primary);
+  --target-brackets: var(--color-accent);
+  --target-highlighted-text: #08080a;
+  --target-corner-stroke: 1px;
+  --target-corner-length: 8px;
+  --target-corner-gap: 3px;
+  --target-highlight-block-inset: 6px;
+  --target-highlight-inline-inset: -7px;
+  --target-corner-rest-scale: scale(1.09, 1.16);
+  --target-duration: var(--duration-hover);
+  position: relative;
+  isolation: isolate;
+  color: var(--target-text, var(--target-idle-text, inherit));
+  transition: color var(--target-duration) var(--ease-interaction),
+    border-color var(--target-duration) var(--ease-interaction);
+}
+
+.target-link::before,
+.target-link::after {
+  position: absolute;
+  z-index: -1;
+  opacity: var(--target-opacity, 0);
+  pointer-events: none;
+  content: '';
+  transition: opacity var(--target-duration) var(--ease-interaction),
+    transform var(--target-duration) var(--ease-interaction);
+}
+
+.target-link::before {
+  inset: var(--target-highlight-block-inset) var(--target-highlight-inline-inset);
+  background-color: var(--target-highlight);
+}
+
+.target-link::after {
+  --corner-line: linear-gradient(var(--target-brackets), var(--target-brackets));
+  --horizontal-stroke: var(--target-corner-length) var(--target-corner-stroke);
+  --vertical-stroke: var(--target-corner-stroke) var(--target-corner-length);
+  inset: calc(var(--target-highlight-block-inset) - var(--target-corner-gap))
+    calc(var(--target-highlight-inline-inset) - var(--target-corner-gap));
+  background:
+    var(--corner-line) top left / var(--horizontal-stroke) no-repeat,
+    var(--corner-line) top left / var(--vertical-stroke) no-repeat,
+    var(--corner-line) top right / var(--horizontal-stroke) no-repeat,
+    var(--corner-line) top right / var(--vertical-stroke) no-repeat,
+    var(--corner-line) bottom left / var(--horizontal-stroke) no-repeat,
+    var(--corner-line) bottom left / var(--vertical-stroke) no-repeat,
+    var(--corner-line) bottom right / var(--horizontal-stroke) no-repeat,
+    var(--corner-line) bottom right / var(--vertical-stroke) no-repeat;
+  transform: var(--target-corner-transform, var(--target-corner-rest-scale));
+}
+
+.target-link:focus-visible {
+  --target-opacity: 1;
+  --target-corner-transform: scale(1);
+  --target-text: var(--target-highlighted-text);
+  --target-border: transparent;
+  outline-color: transparent;
+}
+
+@media (hover: hover) {
+  .target-link:hover {
+    --target-opacity: 1;
+    --target-corner-transform: scale(1);
+    --target-text: var(--target-highlighted-text);
+    --target-border: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .target-link { --target-duration: 0ms; }
+}
+
+@media (forced-colors: active) {
+  .target-link::before, .target-link::after { display: none; }
+  .target-link:focus-visible { outline-color: Highlight; }
+}

@@ -4,6 +4,8 @@
  */
 
 import { BLACK_HOLE_GLSL, BLACK_HOLE_OPTIONS, createBlackHoleRays, setBlackHoleUniforms } from './BlackHole.js';
+import { BLACK_HOLE_VIDEO_GLSL, createBlackHoleVideo } from './BlackHoleVideo.js';
+import { routeTransition } from './RouteTransition.js';
 
 const GALAXY_OPTIONS = {
   // The layout uses top-left coordinates. Both shaders use this bottom-left focal point.
@@ -36,7 +38,7 @@ function driftWave(time, period, phase, secondaryRate) {
   return 0.78 * Math.sin(cycle + phase) + 0.22 * Math.sin(cycle * secondaryRate - 1.7 * phase);
 }
 
-function advanceCameraDrift(state, elapsed, motion) {
+function advanceCameraDrift(state, elapsed, motion, speedMultiplier) {
   if (!motion) {
     state.driftWarp = 0;
     return;
@@ -50,7 +52,7 @@ function advanceCameraDrift(state, elapsed, motion) {
   state.driftWarp = previous + (target - previous) * blend;
   const average = (previous + state.driftWarp) * 0.5;
   // Integrate speed so the existing phase carries through every change in warp intensity.
-  state.cameraTime += elapsed * (1 + (Math.max(1, camera.warpDriftSpeedMultiplier) - 1) * average);
+  state.cameraTime += elapsed * (1 + (Math.max(1, camera.warpDriftSpeedMultiplier) - 1) * average) * speedMultiplier;
 }
 
 const MAX_LAYERS = 8;
@@ -95,6 +97,7 @@ uniform float uReveal;
 uniform float uMode;
 uniform vec3 uBackground;
 uniform float uOpacity;
+uniform vec3 uCrossing; // Additional lensing, peripheral gas stretch, residual light transmission.
 out vec4 outColor;
 
 #define STAR_COLOR_CUTOFF 0.2
@@ -197,6 +200,7 @@ vec3 StarLayer(vec2 uv, vec2 radial, vec2 repelAt, float pushCells, float spread
 }
 
 ${BLACK_HOLE_GLSL}
+${BLACK_HOLE_VIDEO_GLSL}
 
 vec2 cameraRotate(vec2 point) {
   return mat2(uCameraRoll.x, -uCameraRoll.y, uCameraRoll.y, uCameraRoll.x) * point;
@@ -272,23 +276,50 @@ void main() {
   vec2 point = holeCoordinates(pixel);
   float impact = length(point);
   if (uHoleScale.x <= 0.0 || impact >= uHoleGeometry.w) {
-    outColor = galaxyColor(pixel, vec2(0.0), uHoleScale.x > 0.0 ? impact : 1e6, 0.0);
+    vec4 sky = galaxyColor(pixel, vec2(0.0), uHoleScale.x > 0.0 ? impact : 1e6, 0.0);
+    outColor = vec4(sky.rgb * uCrossing.z, sky.a);
     return;
   }
 
-  float row = holeRayRow(impact);
-  vec4 gas = traceAccretionDisk(point, impact, row);
-  vec3 gasColor = displayGas(gas.rgb);
-  float antialias = uHoleScale.y;
   float horizon = uHoleGeometry.x;
+  float antialias = uHoleScale.y;
+  if (impact <= horizon - antialias && uCrossing.z <= 0.0) {
+    outColor = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
+
+  vec2 gasPoint = point;
+  float gasImpact = impact;
+  if (impact > horizon && uCrossing.y > 0.0) {
+    // Stretch the outer emission progressively, keeping the circular shadow edge fixed.
+    float falloff = smoothstep(horizon, horizon * 1.65, impact);
+    gasImpact = horizon + (impact - horizon) / (1.0 + uCrossing.y * falloff);
+    gasPoint *= gasImpact / impact;
+  }
+
+  float row = holeRayRow(impact);
+  vec4 gas;
+  vec3 gasColor;
+  if (uHoleVideoActive) {
+    gas = videoBlackHole(gasPoint);
+    gasColor = gas.rgb;
+  } else {
+    float gasRow = gasImpact == impact ? row : holeRayRow(gasImpact);
+    gas = traceAccretionDisk(gasPoint, gasImpact, gasRow);
+    vec3 rim = shadowRimLight(gasPoint, gasImpact, gas.a);
+    gasColor = displayGas(gas.rgb + rim);
+  }
+  float outsideShadow = smoothstep(horizon - antialias, horizon + antialias, impact);
+  // Dim the near-side emission inside the shadow before the outer light disappears.
+  gasColor *= mix(uCrossing.z * uCrossing.z, uCrossing.z, outsideShadow);
   if (impact <= horizon - antialias) {
     outColor = vec4(gasColor, 1.0);
     return;
   }
 
-  float outsideShadow = smoothstep(horizon - antialias, horizon + antialias, impact);
-  vec4 stars = galaxyColor(pixel, holeStarDeflection(point, impact, row), impact, gas.a);
-  vec3 color = min(gasColor + stars.rgb * outsideShadow, vec3(1.0));
+  vec2 lens = holeStarDeflection(point, impact, row) * (1.0 + uCrossing.x);
+  vec4 stars = galaxyColor(pixel, lens, impact, gas.a);
+  vec3 color = min(gasColor + stars.rgb * outsideShadow * uCrossing.z, vec3(1.0));
   float alpha = max(mix(1.0, stars.a, outsideShadow), max(max(color.r, color.g), color.b));
   outColor = vec4(color, alpha);
 }`;
@@ -445,6 +476,9 @@ function mountGalaxy(container, {
   const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
   const compactViewport = window.matchMedia('(pointer: coarse), (max-width: 600px)');
   const rays = createBlackHoleRays(gl, compactViewport.matches);
+  const sky = container.parentElement;
+  const video = sky?.dataset.blackHole === 'video' ? sky.querySelector('video') : null;
+  const videoBackground = createBlackHoleVideo(gl, video);
   const cache = new Map();
   const parse = (value, fallback) => {
     if (!value) return fallback;
@@ -488,7 +522,7 @@ function mountGalaxy(container, {
   let viewportHeight = 1;
   let pixelRatio = 1;
 
-  const render = () => {
+  const render = (controls = routeTransition.getState().controls) => {
     const s = settings;
     const reduce = motionPreference.matches;
     s.palette.forEach((value, index) => colors.set(parse(value, [1, 1, 1]), index * 3));
@@ -496,7 +530,8 @@ function mountGalaxy(container, {
     const background = parse(s.backgroundColor, s.lightMode ? [1, 1, 1] : [0, 0, 0]);
     const palette = s.palette.length > 0;
     const repel = s.autoCenterRepulsion > 0 || (s.mouseRepulsion && s.repulsionStrength > 0 && state.active > 0);
-    const warp = state.boost > 0;
+    const shaderBoost = Math.max(state.boost, (controls.starStretchMultiplier - 1) / 5);
+    const warp = shaderBoost > 0;
     const base = variant(palette, false, false, true);
     if (!base) return;
     const program = (repel || warp ? variant(palette, repel, warp, false) : null) ?? base;
@@ -507,12 +542,15 @@ function mountGalaxy(container, {
     gl.uniform1f(u.uTime, state.time);
     gl.uniform2f(u.uResolution, canvas.width, canvas.height);
     const camera = CAMERA_DRIFT_OPTIONS;
-    const amplitude = 1 + (clamp(camera.warpDriftAmplitudeMultiplier, 1, 1.15) - 1) * state.driftWarp;
+    const amplitude = (1 + (clamp(camera.warpDriftAmplitudeMultiplier, 1, 1.15) - 1) * state.driftWarp) *
+      controls.cameraDriftMultiplier;
     const time = state.cameraTime;
     const x = reduce ? 0 : amplitude * camera.horizontalAmplitude * driftWave(time, camera.horizontalPeriod, 0.31, 0.64);
     const y = reduce ? 0 : amplitude * camera.verticalAmplitude * driftWave(time, camera.verticalPeriod, 1.48, 0.73);
     const roll = reduce ? 0 : amplitude * camera.rollAmplitudeDegrees * driftWave(time, camera.rollPeriod, -0.53, 0.58) * Math.PI / 180;
-    gl.uniform2f(u.uFocal, s.focal[0] + x / viewportWidth, s.focal[1] - y / viewportHeight);
+    const focalX = s.focal[0] + (0.5 - s.focal[0]) * controls.cameraAlignment + x / viewportWidth;
+    const focalY = s.focal[1] + (0.5 - s.focal[1]) * controls.cameraAlignment - y / viewportHeight;
+    gl.uniform2f(u.uFocal, focalX, focalY);
     gl.uniform2f(u.uCameraRoll, Math.cos(roll), Math.sin(roll));
     gl.uniform2f(u.uRotation, s.rotation[0], s.rotation[1]);
     gl.uniform1f(u.uGloss, state.gloss);
@@ -521,7 +559,7 @@ function mountGalaxy(container, {
     gl.uniform1f(u.uHueShift, s.hueShift);
     gl.uniform1f(u.uSpeed, s.speed);
     gl.uniform2f(u.uMouse, state.mx, state.my);
-    const stretch = 1 + state.boost * 5;
+    const stretch = 1 + shaderBoost * 5;
     gl.uniform1f(u.uStarGlow, (0.05 * s.glowIntensity * s.starSize) / Math.pow(stretch, 0.6));
     gl.uniform1f(u.uFlareGain, s.glowIntensity * s.flareIntensity);
     gl.uniform1f(u.uSquash, 1 - 1 / (stretch * stretch));
@@ -535,20 +573,31 @@ function mountGalaxy(container, {
     gl.uniform1i(u.uLayers, s.layers);
     gl.uniform3fv(u.uColors, colors);
     gl.uniform1i(u.uColorCount, s.palette.length);
-    gl.uniform1f(u.uWarp, state.boost);
+    gl.uniform1f(u.uWarp, shaderBoost);
     const fade = Math.min(1, state.reveal / 0.35);
     gl.uniform1f(u.uReveal, fade * fade * (3 - 2 * fade));
     gl.uniform1f(u.uMode, mode);
     gl.uniform3fv(u.uBackground, background);
     gl.uniform1f(u.uOpacity, s.opacity);
+    gl.uniform3f(u.uCrossing, controls.crossingDistortion, controls.peripheralLightStretch, controls.sceneVisibility);
     state.skipApproach ||= reduce;
-    setBlackHoleUniforms(gl, u, rays, viewportWidth, viewportHeight, pixelRatio, state.diskTime, state.skipApproach);
+    const farthestCorner = controls.blackHoleCrossingProgress > 0
+      ? Math.hypot(Math.max(focalX, 1 - focalX) * canvas.width, Math.max(focalY, 1 - focalY) * canvas.height)
+      : 0;
+    setBlackHoleUniforms(gl, u, rays, viewportWidth, viewportHeight, pixelRatio, state.diskTime, state.skipApproach,
+      controls, farthestCorner);
+    gl.uniform1i(u.uHoleVideoActive, videoBackground ? 1 : 0);
+    gl.uniform1i(u.uHoleVideo, 1);
+    videoBackground?.setUniforms(u);
+    videoBackground?.upload();
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   };
 
   const frame = now => {
     raf = 0;
     if (!visible || document.hidden) return;
+    const transition = routeTransition.advance(now);
+    const { controls } = transition;
     const s = settings;
     const reduce = motionPreference.matches;
     const elapsed = last ? (now - last) / 1000 : 1 / 60;
@@ -568,15 +617,16 @@ function mountGalaxy(container, {
     const flight = (s.starSpeed / 10) * (s.reverse ? -1 : 1);
     state.time += dt * motion;
     state.diskTime += elapsed * motion;
-    state.gloss += dt * flight * motion;
-    state.depth += dt * flight * s.speed * motion * (1 + state.boost * 14);
+    const flightDt = transition.preview ? elapsed : dt;
+    state.gloss += flightDt * flight * motion * controls.starTravelSpeedMultiplier;
+    state.depth += flightDt * flight * s.speed * motion * Math.max(1 + state.boost * 14, controls.starTravelSpeedMultiplier);
     state.angle += dt * s.rotationSpeed * motion;
     state.boost *= Math.exp(-dt * 1.3);
     if (state.boost < 0.001) {
       state.boost = 0;
       state.clickWarpActive = false;
     }
-    advanceCameraDrift(state, elapsed, motion);
+    advanceCameraDrift(state, elapsed, motion, controls.cameraSpeedMultiplier);
 
     const follow = 1 - Math.exp(-dt / 0.325);
     const engaged = s.mouseInteraction && pointer.inside && !reduce;
@@ -588,8 +638,9 @@ function mountGalaxy(container, {
     state.active += (target - state.active) * follow;
     if (Math.abs(target - state.active) < 0.001) state.active = target;
 
-    render();
-    const busy = motion > 0 || state.boost > 0 || state.active !== target || state.reveal < 1;
+    render(controls);
+    const busy = motion > 0 || state.boost > 0 || state.active !== target || state.reveal < 1 ||
+      transition.inProgress;
     if (busy) raf = requestAnimationFrame(frame);
     else last = 0;
   };
@@ -628,6 +679,7 @@ function mountGalaxy(container, {
 
   const onClick = event => {
     if (!settings.clickWarp || motionPreference.matches || event.detail === 0) return;
+    if (routeTransition.getState().preview) return;
     if (event.target.closest?.('a, button, summary, input, select, textarea, label, [contenteditable], [role="button"], [role="link"]')) return;
     if (window.getSelection()?.isCollapsed === false) return;
 
@@ -648,6 +700,12 @@ function mountGalaxy(container, {
 
   const onVisibility = () => {
     last = 0;
+    videoBackground?.syncPlayback(motionPreference.matches);
+    wake();
+  };
+
+  const onMotionPreference = () => {
+    videoBackground?.syncPlayback(motionPreference.matches);
     wake();
   };
 
@@ -663,13 +721,16 @@ function mountGalaxy(container, {
   intersection.observe(container);
 
   const events = new AbortController();
+  const disconnectTransition = routeTransition.connectRenderer(wake);
   const options = { signal: events.signal, passive: true };
   const onPageHide = event => {
     cancelAnimationFrame(raf);
     raf = 0;
     last = 0;
+    videoBackground?.pause();
     if (event.persisted) return;
 
+    disconnectTransition();
     events.abort();
     resizeObserver.disconnect();
     intersection.disconnect();
@@ -681,6 +742,7 @@ function mountGalaxy(container, {
     gl.deleteBuffer(buffer);
     gl.deleteVertexArray(vao);
     if (rays) gl.deleteTexture(rays.texture);
+    videoBackground?.dispose();
   };
 
   window.addEventListener('pointermove', onPointerMove, options);
@@ -691,7 +753,12 @@ function mountGalaxy(container, {
   window.addEventListener('pageshow', onVisibility, options);
   document.documentElement.addEventListener('pointerleave', onPointerLeave, options);
   document.addEventListener('visibilitychange', onVisibility, options);
-  motionPreference.addEventListener('change', wake, options);
+  motionPreference.addEventListener('change', onMotionPreference, options);
+  if (videoBackground) {
+    video.addEventListener('loadeddata', wake, options);
+    video.addEventListener('seeked', wake, options);
+    videoBackground.syncPlayback(motionPreference.matches);
+  }
   resize();
 
   const repelling = settings.autoCenterRepulsion > 0 || (settings.mouseInteraction && settings.mouseRepulsion);

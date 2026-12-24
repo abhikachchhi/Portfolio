@@ -31,6 +31,12 @@ export const BLACK_HOLE_OPTIONS = {
   exposure: 1.24,
   secondaryImageIntensity: 0.042,
   photonRingIntensity: 0.09,
+  rimColor: '#EEF3FF',
+  rimGlowColor: '#A395EE',
+  rimIntensity: 1.85,
+  rimGlowIntensity: 0.32,
+  rimWidth: 0.020, // Relative to the shadow radius
+  rimGlowWidth: 0.17,
   glowIntensity: 0.23,
   atmosphereBlend: 0.28, // Light contributed by the upper and lower gas layer
   outerEdgeSoftness: 0.46, // Fraction of the radial span used for the outer taper
@@ -74,6 +80,7 @@ const palette = [
   BLACK_HOLE_OPTIONS.diskOuterColor,
   BLACK_HOLE_OPTIONS.surroundingGlowColor
 ].flatMap(colorInLinearLight);
+const rimColors = [BLACK_HOLE_OPTIONS.rimColor, BLACK_HOLE_OPTIONS.rimGlowColor].flatMap(colorInLinearLight);
 
 export function createBlackHoleRays(gl, mobile) {
   const options = BLACK_HOLE_OPTIONS;
@@ -133,7 +140,13 @@ export function createBlackHoleRays(gl, mobile) {
   return { texture, reach, images };
 }
 
-export function setBlackHoleUniforms(gl, u, rays, width, height, pixelRatio, time, skipApproach) {
+export function setBlackHoleUniforms(gl, u, rays, width, height, pixelRatio, time, skipApproach,
+  {
+    blackHoleApproachProgress = 0,
+    blackHoleShadowFill = 0,
+    blackHoleCrossingProgress = 0,
+    shadowOverscan = 1
+  } = {}, farthestCorner = 0) {
   if (!rays) {
     gl.uniform2f(u.uHoleScale, 0, 0);
     return;
@@ -145,7 +158,13 @@ export function setBlackHoleUniforms(gl, u, rays, width, height, pixelRatio, tim
   const diameter = Math.min(maxDiameter, Math.max(minDiameter, width * options.size));
   const approach = skipApproach ? 1 : Math.min(1, time / Math.max(0.001, options.approachDuration));
   const apparentScale = 1 - (1 - options.initialScale) * (1 - approach) ** 3;
-  const radius = Math.max(1, diameter * apparentScale * pixelRatio / 2);
+  const cruiseRadius = diameter * apparentScale * pixelRatio / 2;
+  // Scale the same projection used by the disk, lensing and star exclusion.
+  const approachRadius = Math.min(width, height) * blackHoleShadowFill * pixelRatio / (2 * options.shadowRadius);
+  // Include the shadow's one-pixel antialias band beyond the farthest corner.
+  const coveringRadius = (farthestCorner * shadowOverscan + 2) / options.shadowRadius;
+  const targetRadius = approachRadius + Math.max(0, coveringRadius - approachRadius) * blackHoleCrossingProgress;
+  const radius = Math.max(1, cruiseRadius + Math.max(0, targetRadius - cruiseRadius) * blackHoleApproachProgress);
   const elevation = options.diskInclinationDegrees * Math.PI / 180;
   const tilt = options.diskTiltDegrees * Math.PI / 180;
 
@@ -162,6 +181,8 @@ export function setBlackHoleUniforms(gl, u, rays, width, height, pixelRatio, tim
   gl.uniform4f(u.uHoleImages, options.secondaryImageIntensity, options.photonRingIntensity, options.starLensingStrength, options.starLensingDepthVariation);
   gl.uniform4f(u.uHoleStarVisibility, options.starFadeStartRadius, options.nearStarFadeRadius, options.distantStarFadeRadius, options.diskStarOcclusion);
   gl.uniform3fv(u.uHolePalette, palette);
+  gl.uniform4f(u.uHoleRim, options.rimIntensity, options.rimGlowIntensity, options.rimWidth, options.rimGlowWidth);
+  gl.uniform3fv(u.uHoleRimColors, rimColors);
   gl.uniform1i(u.uHoleRays, 0);
   gl.uniform1i(u.uHoleImageCount, rays.images);
 }
@@ -182,6 +203,8 @@ uniform vec4 uHoleLighting;
 uniform vec4 uHoleImages;
 uniform vec4 uHoleStarVisibility;
 uniform vec3 uHolePalette[5];
+uniform vec4 uHoleRim;
+uniform vec3 uHoleRimColors[2];
 
 const float HOLE_PI = 3.14159265359;
 const float HOLE_MAX_ANGLE = ${MAX_ANGLE};
@@ -410,11 +433,15 @@ vec4 gasAlongRay(float row, vec2 axis, float angle, vec2 rowGradient, vec2 angle
   return sampleOrbitingGas(vec3(axis * sin(angle), cos(angle)) * radius, radius, radialFootprint, weight);
 }
 
+vec2 inDiskFrame(vec2 direction) {
+  mat2 tilt = mat2(uHoleOrientation.w, -uHoleOrientation.z, uHoleOrientation.z, uHoleOrientation.w);
+  return tilt * direction;
+}
+
 // Every image is another intersection of the same bent ray with the same gas plane.
 vec4 traceAccretionDisk(vec2 screen, float impact, float row) {
   if (impact < 0.0001) return vec4(0.0);
-  mat2 tilt = mat2(uHoleOrientation.w, -uHoleOrientation.z, uHoleOrientation.z, uHoleOrientation.w);
-  vec2 axis = tilt * (screen / impact);
+  vec2 axis = inDiskFrame(screen / impact);
   float firstAngle = atan(uHoleOrientation.x, -uHoleOrientation.y * axis.y);
   float incidence = length(vec2(uHoleOrientation.x, uHoleOrientation.y * axis.y));
   float spread = min(0.16, uGasLayer.w / max(incidence, 0.05));
@@ -447,6 +474,31 @@ vec4 traceAccretionDisk(vec2 screen, float impact, float row) {
     gas += layer * (1.0 - gas.a);
   }
   return gas;
+}
+
+vec3 shadowRimLight(vec2 point, float impact, float gasCoverage) {
+  float shadow = uHoleGeometry.x;
+  float pixel = uHoleScale.y / shadow;
+  float edge = impact / shadow - 1.012;
+  float coreWidth = max(0.0001, uHoleRim.z);
+  float filteredWidth = length(vec2(coreWidth, 0.289 * pixel));
+  float glowWidth = max(uHoleRim.w, filteredWidth);
+  float reach = 3.4 * glowWidth;
+  if (impact < 0.0001 || abs(edge) >= reach) return vec3(0.0);
+
+  // A bright far-side arc and a faint underside, partially obscured by the disk.
+  vec2 axis = inDiskFrame(point / impact);
+  float upperArc = smoothstep(-0.27, 0.46, axis.y);
+  float azimuth = mix(0.085, 1.0, upperArc) * mix(0.69, 1.08, 0.5 - 0.5 * axis.x);
+  float transmission = 1.0 - 0.92 * smoothstep(0.08, 0.62, gasCoverage);
+
+  float coreDistance = edge / filteredWidth;
+  float core = exp(-0.5 * coreDistance * coreDistance) * coreWidth / filteredWidth;
+  float glowDistance = edge / (glowWidth * (edge < 0.0 ? 0.77 : 1.0));
+  float glow = exp(-0.5 * glowDistance * glowDistance);
+  float falloff = 1.0 - smoothstep(2.35 * glowWidth, reach, abs(edge));
+  vec3 light = uHoleRimColors[0] * core * uHoleRim.x + uHoleRimColors[1] * glow * uHoleRim.y;
+  return light * azimuth * transmission * falloff;
 }
 
 vec3 displayGas(vec3 linearLight) {
