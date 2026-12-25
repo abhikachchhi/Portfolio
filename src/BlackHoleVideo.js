@@ -23,6 +23,7 @@ export function createBlackHoleVideo(gl, video) {
   video.playbackRate = playbackRate;
   video.src = video.dataset.src;
   let uploadedAt = -Infinity;
+  let uploadFailed = false;
   let textureWidth = 1;
   let textureHeight = 1;
 
@@ -32,11 +33,13 @@ export function createBlackHoleVideo(gl, video) {
       else video.play().catch(() => {});
     },
     upload() {
-      if (video.readyState < 2 || !video.videoWidth) return;
+      if (uploadFailed || video.error) return false;
+      const hasFrame = Number.isFinite(uploadedAt);
+      if (video.readyState < 2 || !video.videoWidth) return hasFrame;
       const time = video.currentTime;
       // Cap uploads independently of the render rate. A loop or seek can go backwards.
       const advance = time - uploadedAt;
-      if (advance === 0 || (!video.paused && advance > 0 && advance < video.playbackRate / 60)) return;
+      if (advance === 0 || (!video.paused && advance > 0 && advance < video.playbackRate / 60)) return hasFrame;
       gl.activeTexture(gl.TEXTURE1);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
       try {
@@ -48,6 +51,11 @@ export function createBlackHoleVideo(gl, video) {
           textureHeight = video.videoHeight;
         }
         uploadedAt = time;
+        return true;
+      } catch {
+        uploadFailed = true;
+        video.pause();
+        return false;
       } finally {
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
         gl.activeTexture(gl.TEXTURE0);

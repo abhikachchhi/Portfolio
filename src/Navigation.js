@@ -1,6 +1,9 @@
 import { routes } from './routes.js';
 import { routeTransition, TRANSITION_CONFIG } from './RouteTransition.js';
+import { sampleNavigationScene } from './SceneTransition.js';
+import { preloadNebula } from './Nebula.js';
 
+const shell = document.querySelector('.shell');
 const header = document.querySelector('.site-header');
 const navigation = document.querySelector('#primary-navigation');
 const toggle = header.querySelector('.nav-toggle');
@@ -15,6 +18,7 @@ const routesByPath = new Map(routes.map(route => [route.path, route]));
 const homeRoute = routesByPath.get('/');
 const navLinks = Array.from(navigation.querySelectorAll('[data-route]'));
 let currentRoute;
+let presentation;
 
 function resolveRoute(url) {
   if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) return;
@@ -32,22 +36,23 @@ function menuIsOpen() {
   return toggle.getAttribute('aria-expanded') === 'true';
 }
 
-function renderRoute(route) {
+function buildRouteShell(route) {
+  if (route === homeRoute) return { nodes: homeContent, title: homeTitle };
+  const section = document.createElement('section');
+  section.className = 'route-page';
+  const heading = document.createElement('h1');
+  heading.className = 'page-heading';
+  heading.textContent = route.heading;
+  section.append(heading);
+  return { nodes: [section], title: `${route.heading} — Abhi` };
+}
+
+function renderRoute(route, prepared) {
   if (route === currentRoute) return false;
+  prepared ??= buildRouteShell(route);
+  page.replaceChildren(...prepared.nodes);
+  document.title = prepared.title;
   currentRoute = route;
-  if (route.path === '/') {
-    page.replaceChildren(...homeContent);
-    document.title = homeTitle;
-  } else {
-    const section = document.createElement('section');
-    section.className = 'route-page';
-    const heading = document.createElement('h1');
-    heading.className = 'page-heading';
-    heading.textContent = route.heading;
-    section.append(heading);
-    page.replaceChildren(section);
-    document.title = `${route.heading} — Abhi`;
-  }
 
   // A case study can use its parent destination for the active navigation state.
   const activePath = route.navPath ?? route.path;
@@ -62,35 +67,87 @@ function renderRoute(route) {
   return true;
 }
 
+function showNavigationFrame(state) {
+  if (!state.inProgress) {
+    if (!presentation) return;
+    const { opacity, transform, inert, focus, source, arrivalFocused } = presentation;
+    presentation = undefined;
+    shell.style.opacity = opacity;
+    page.style.transform = transform;
+    shell.toggleAttribute('inert', inert);
+    if (document.hidden || inert) return;
+    if (source !== currentRoute && !arrivalFocused) page.focus({ preventScroll: true });
+    else if (source === currentRoute && shell.contains(focus)) focus.focus({ preventScroll: true });
+    return;
+  }
+
+  presentation ??= {
+    opacity: shell.style.opacity,
+    transform: page.style.transform,
+    inert: shell.hasAttribute('inert'),
+    focus: document.activeElement,
+    source: currentRoute,
+    arrivalFocused: false
+  };
+  const opacity = state.controls.foregroundOpacity;
+  const arriving = state.phase === 'arriving';
+  const revealed = arriving && opacity > 0;
+  shell.style.opacity = opacity;
+  shell.toggleAttribute('inert', presentation.inert || !revealed);
+  if (arriving) {
+    page.style.transform = `translateY(${(1 - opacity) * TRANSITION_CONFIG.navigation.foregroundOffset}px)`;
+  }
+  if (revealed && !presentation.inert && !presentation.arrivalFocused) {
+    presentation.arrivalFocused = true;
+    page.focus({ preventScroll: true });
+  }
+}
+
 export function navigateWithTransition(destination) {
   const url = new URL(destination, base);
   const route = resolveRoute(url);
   if (!route) return false;
 
-  return routeTransition.navigate(route.path, () => {
+  const fromHome = currentRoute === homeRoute;
+  const accepted = routeTransition.navigate(route.path, prepared => {
     if (url.href !== window.location.href) window.history.pushState(null, '', url);
     const restoreFocus = menuIsOpen();
-    const changed = renderRoute(route);
+    const changed = renderRoute(route, prepared);
     window.scrollTo(0, 0);
-    if (changed) page.focus({ preventScroll: true });
-    else if (restoreFocus) toggle.focus();
+    if (!routeTransition.getState().inProgress) {
+      if (changed) page.focus({ preventScroll: true });
+      else if (restoreFocus) toggle.focus();
+    }
     setMenu(false);
   }, {
     animate: TRANSITION_CONFIG.enabled && !reducedMotion.matches && !document.hidden && routeTransition.hasRenderer(),
+    fromHome,
+    prepare: signal => {
+      const page = route.load ? route.load({ signal }) : buildRouteShell(route);
+      const nebula = route.environment?.nebula;
+      return nebula ? Promise.all([page, preloadNebula(nebula)]).then(([prepared]) => prepared) : page;
+    },
+    fallback: () => buildRouteShell(route),
+    sample: (phase, progress, eased, loadWait) => sampleNavigationScene(fromHome, phase, progress, eased, loadWait, route === homeRoute),
+    onChange: showNavigationFrame,
     onError: () => {
       if (window.location.href === url.href) window.location.reload();
       else window.location.assign(url.href);
     }
   });
+  if (accepted && !routeTransition.getState().inProgress) routeTransition.refreshRenderer();
+  return accepted;
 }
 
 document.addEventListener('click', event => {
-  const link = event.target.closest('a[data-route]');
-  if (!link || link.target || link.hasAttribute('download') || event.defaultPrevented ||
+  const link = event.target.closest?.('a[href]');
+  if (!link || (link.target && link.target.toLowerCase() !== '_self') || link.hasAttribute('download') ||
+      link.classList.contains('resume-link') || event.defaultPrevented ||
       event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 
   const url = new URL(link.href);
-  if (!resolveRoute(url)) return;
+  const route = resolveRoute(url);
+  if (!route || (route === currentRoute && (url.hash || link.getAttribute('href').startsWith('#')))) return;
   event.preventDefault();
   navigateWithTransition(url);
 });
@@ -99,19 +156,30 @@ window.addEventListener('popstate', () => {
   const route = resolveRoute(new URL(window.location.href)) ?? homeRoute;
   routeTransition.cancel(route.path);
   const changed = renderRoute(route);
+  if (changed) routeTransition.refreshRenderer();
   if (changed) page.focus({ preventScroll: true });
   else if (menuIsOpen()) toggle.focus();
   setMenu(false);
 });
 
 window.addEventListener('pagehide', () => routeTransition.cancel());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && !routeTransition.getState().preview) routeTransition.finish();
+});
 reducedMotion.addEventListener('change', () => {
   if (reducedMotion.matches) routeTransition.finish();
 });
 
 toggle.addEventListener('click', () => setMenu(!menuIsOpen()));
 document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || !menuIsOpen()) return;
+  if (event.key !== 'Escape') return;
+  const transition = routeTransition.getState();
+  if (transition.inProgress && !transition.preview) {
+    event.preventDefault();
+    routeTransition.finish();
+    return;
+  }
+  if (!menuIsOpen()) return;
   toggle.focus();
   setMenu(false);
 });

@@ -1,8 +1,8 @@
 ﻿// Position and size use viewport fractions. Disk radii use half the resting diameter.
 export const BLACK_HOLE_OPTIONS = {
-  horizontalPosition: 0.55,
-  verticalPosition: 0.40,
-  size: 0.20,
+  horizontalPosition: 0.65, //0.55
+  verticalPosition: 0.4, //0.40
+  size: 0.20, //0.20
   minDiameter: 180, // CSS pixels
   maxDiameter: 760,
   shadowRadius: 0.215,
