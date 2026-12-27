@@ -1,6 +1,6 @@
 ﻿// Position and size use viewport fractions. Disk radii use half the resting diameter.
 export const BLACK_HOLE_OPTIONS = {
-  horizontalPosition: 0.65, //0.55
+  horizontalPosition: 0.75, //0.55
   verticalPosition: 0.4, //0.40
   size: 0.20, //0.20
   minDiameter: 180, // CSS pixels
@@ -140,13 +140,7 @@ export function createBlackHoleRays(gl, mobile) {
   return { texture, reach, images };
 }
 
-export function setBlackHoleUniforms(gl, u, rays, width, height, pixelRatio, time, skipApproach,
-  {
-    blackHoleApproachProgress = 0,
-    blackHoleShadowFill = 0,
-    blackHoleCrossingProgress = 0,
-    shadowOverscan = 1
-  } = {}, farthestCorner = 0) {
+export function setBlackHoleUniforms(gl, u, rays, width, height, pixelRatio, time, skipApproach, entry) {
   if (!rays) {
     gl.uniform2f(u.uHoleScale, 0, 0);
     return;
@@ -159,12 +153,11 @@ export function setBlackHoleUniforms(gl, u, rays, width, height, pixelRatio, tim
   const approach = skipApproach ? 1 : Math.min(1, time / Math.max(0.001, options.approachDuration));
   const apparentScale = 1 - (1 - options.initialScale) * (1 - approach) ** 3;
   const cruiseRadius = diameter * apparentScale * pixelRatio / 2;
-  // Scale the same projection used by the disk, lensing and star exclusion.
-  const approachRadius = Math.min(width, height) * blackHoleShadowFill * pixelRatio / (2 * options.shadowRadius);
-  // Include the shadow's one-pixel antialias band beyond the farthest corner.
-  const coveringRadius = (farthestCorner * shadowOverscan + 2) / options.shadowRadius;
-  const targetRadius = approachRadius + Math.max(0, coveringRadius - approachRadius) * blackHoleCrossingProgress;
-  const radius = Math.max(1, cruiseRadius + Math.max(0, targetRadius - cruiseRadius) * blackHoleApproachProgress);
+  // Grow the projected shadow past the viewport corners before switching to the stars.
+  const targetRadius = entry ? Math.max(cruiseRadius, (
+    entry.approachRadius + (entry.coveringRadius - entry.approachRadius) * entry.crossing
+  ) / options.shadowRadius) : cruiseRadius;
+  const radius = Math.max(1, cruiseRadius + (targetRadius - cruiseRadius) * (entry?.approach ?? 0));
   const elevation = options.diskInclinationDegrees * Math.PI / 180;
   const tilt = options.diskTiltDegrees * Math.PI / 180;
 

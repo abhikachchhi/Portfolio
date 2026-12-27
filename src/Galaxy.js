@@ -6,10 +6,8 @@
 import { BLACK_HOLE_GLSL, BLACK_HOLE_OPTIONS, createBlackHoleRays, setBlackHoleUniforms } from './BlackHole.js';
 import { BLACK_HOLE_VIDEO_GLSL, createBlackHoleVideo } from './BlackHoleVideo.js';
 import { routeTransition, TRANSITION_CONFIG } from './RouteTransition.js';
-import { createLightTunnelRenderer } from './LightTunnel.js';
-import { createHyperspeedRenderer } from './Hyperspeed.js';
 import { environmentForRoute } from './routes.js';
-import { createNebulaLayer, NEBULA_GLSL } from './Nebula.js';
+import { createNebulaLayer, NEBULA_COMPOSITE_GLSL, sampleNebulaTransition } from './Nebula.js';
 
 const GALAXY_OPTIONS = {
   // The layout uses top-left coordinates. Both shaders use this bottom-left focal point.
@@ -17,10 +15,10 @@ const GALAXY_OPTIONS = {
   density: 0.4,
   glowIntensity: 0.13,
   flareIntensity: 1,
-  starSpeed: 3,
+  starSpeed: 0.5,
   mouseRepulsion: false,
   clickWarp: true,
-  layers: 6
+  layers: 4
 };
 
 const CAMERA_DRIFT_OPTIONS = {
@@ -43,7 +41,7 @@ function driftWave(time, period, phase, secondaryRate) {
   return 0.78 * Math.sin(cycle + phase) + 0.22 * Math.sin(cycle * secondaryRate - 1.7 * phase);
 }
 
-function advanceCameraDrift(state, elapsed, motion, speedMultiplier, transitionWarp) {
+function advanceCameraDrift(state, elapsed, motion, transitionWarp) {
   if (!motion) {
     state.driftWarp = 0;
     state.transitionDriftWarp = 0;
@@ -59,7 +57,7 @@ function advanceCameraDrift(state, elapsed, motion, speedMultiplier, transitionW
   const average = (Math.max(previous, state.transitionDriftWarp) + Math.max(state.driftWarp, transitionWarp)) * 0.5;
   state.transitionDriftWarp = transitionWarp;
   // Integrate speed so the existing phase carries through every change in warp intensity.
-  state.cameraTime += elapsed * (1 + (Math.max(1, camera.warpDriftSpeedMultiplier) - 1) * average) * speedMultiplier;
+  state.cameraTime += elapsed * (1 + (Math.max(1, camera.warpDriftSpeedMultiplier) - 1) * average);
 }
 
 const MAX_LAYERS = 8;
@@ -104,7 +102,8 @@ uniform float uReveal;
 uniform float uMode;
 uniform vec3 uBackground;
 uniform float uOpacity;
-uniform vec3 uCrossing; // Additional lensing, peripheral gas stretch, residual light transmission.
+uniform float uHoleVisibility;
+uniform vec3 uCrossing;
 out vec4 outColor;
 
 #define STAR_COLOR_CUTOFF 0.2
@@ -208,7 +207,7 @@ vec3 StarLayer(vec2 uv, vec2 radial, vec2 repelAt, float pushCells, float spread
 
 ${BLACK_HOLE_GLSL}
 ${BLACK_HOLE_VIDEO_GLSL}
-${NEBULA_GLSL}
+${NEBULA_COMPOSITE_GLSL}
 
 vec2 cameraRotate(vec2 point) {
   return mat2(uCameraRoll.x, -uCameraRoll.y, uCameraRoll.y, uCameraRoll.x) * point;
@@ -283,54 +282,46 @@ void main() {
   vec2 pixel = focalPx + cameraRotate(gl_FragCoord.xy - focalPx);
   vec2 point = holeCoordinates(pixel);
   float impact = length(point);
-  if (uHoleScale.x <= 0.0 || impact >= uHoleGeometry.w) {
-    vec4 sky = galaxyColor(pixel, vec2(0.0), uHoleScale.x > 0.0 ? impact : 1e6, 0.0);
-    sky = compositeNebula(sky, gl_FragCoord.xy / uResolution);
-    outColor = vec4(sky.rgb * uCrossing.z, sky.a);
+  if (uHoleScale.x <= 0.0 || uHoleVisibility <= 0.0 || impact >= uHoleGeometry.w) {
+    float starImpact = uHoleVisibility > 0.0 && uHoleScale.x > 0.0 ? impact : 1e6;
+    vec4 sky = galaxyColor(pixel, vec2(0.0), starImpact, 0.0);
+    outColor = compositeNebula(sky, gl_FragCoord.xy / uResolution) * uCrossing.z;
     return;
   }
 
-  float horizon = uHoleGeometry.x;
-  float antialias = uHoleScale.y;
-  if (impact <= horizon - antialias && uCrossing.z <= 0.0) {
-    outColor = vec4(0.0, 0.0, 0.0, 1.0);
-    return;
-  }
-
+  float row = holeRayRow(impact);
   vec2 gasPoint = point;
   float gasImpact = impact;
+  float horizon = uHoleGeometry.x;
   if (impact > horizon && uCrossing.y > 0.0) {
-    // Stretch the outer emission progressively, keeping the circular shadow edge fixed.
     float falloff = smoothstep(horizon, horizon * 1.65, impact);
     gasImpact = horizon + (impact - horizon) / (1.0 + uCrossing.y * falloff);
     gasPoint *= gasImpact / impact;
   }
-
-  float row = holeRayRow(impact);
   vec4 gas;
   vec3 gasColor;
   if (uHoleVideoActive) {
     gas = videoBlackHole(gasPoint);
     gasColor = gas.rgb;
   } else {
-    float gasRow = gasImpact == impact ? row : holeRayRow(gasImpact);
-    gas = traceAccretionDisk(gasPoint, gasImpact, gasRow);
-    vec3 rim = shadowRimLight(gasPoint, gasImpact, gas.a);
-    gasColor = displayGas(gas.rgb + rim);
-  }
-  float outsideShadow = smoothstep(horizon - antialias, horizon + antialias, impact);
-  // Dim the near-side emission inside the shadow before the outer light disappears.
-  gasColor *= mix(uCrossing.z * uCrossing.z, uCrossing.z, outsideShadow);
-  if (impact <= horizon - antialias) {
-    outColor = vec4(gasColor, 1.0);
-    return;
+    gas = traceAccretionDisk(gasPoint, gasImpact, gasImpact == impact ? row : holeRayRow(gasImpact));
+    gasColor = displayGas(gas.rgb + shadowRimLight(gasPoint, gasImpact, gas.a));
   }
 
-  vec2 lens = holeStarDeflection(point, impact, row) * (1.0 + uCrossing.x);
-  vec4 stars = galaxyColor(pixel, lens, impact, gas.a);
-  vec3 color = min(gasColor + stars.rgb * outsideShadow * uCrossing.z, vec3(1.0));
-  float alpha = max(mix(1.0, stars.a, outsideShadow), max(max(color.r, color.g), color.b));
-  outColor = vec4(color, alpha);
+  float antialias = uHoleScale.y;
+  vec4 scene = vec4(gasColor, 1.0);
+  if (impact > horizon - antialias) {
+    float outsideShadow = smoothstep(horizon - antialias, horizon + antialias, impact);
+    vec4 stars = galaxyColor(pixel, holeStarDeflection(point, impact, row) * (1.0 + uCrossing.x), impact, gas.a);
+    vec3 color = min(gasColor + stars.rgb * outsideShadow, vec3(1.0));
+    float alpha = max(mix(1.0, stars.a, outsideShadow), max(max(color.r, color.g), color.b));
+    scene = vec4(color, alpha);
+  }
+  if (uHoleVisibility < 1.0) {
+    vec4 clearSky = galaxyColor(pixel, vec2(0.0), 1e6, 0.0);
+    scene = mix(clearSky, scene, uHoleVisibility);
+  }
+  outColor = scene * uCrossing.z;
 }`;
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -531,36 +522,13 @@ function mountGalaxy(container, {
   let viewportWidth = 1;
   let viewportHeight = 1;
   let pixelRatio = 1;
-  let lightTunnelRenderer;
-  let hyperspeedRenderer;
   let nebulaLayer;
+  let nebulaFailed = false;
   let videoVisible = false;
   let contextLost = false;
-  let cancelTunnelWarmup = () => {};
-
-  const prepareEffect = (effect = 'lightTunnel') => {
-    if (gl.isContextLost()) return false;
-    if (effect === 'hyperspeed') {
-      if (hyperspeedRenderer === undefined) hyperspeedRenderer = createHyperspeedRenderer(gl, vao);
-      return Boolean(hyperspeedRenderer);
-    }
-    if (lightTunnelRenderer === undefined) lightTunnelRenderer = createLightTunnelRenderer(gl, vao);
-    return Boolean(lightTunnelRenderer);
-  };
-
-  const warmEffects = () => {
-    prepareEffect('lightTunnel');
-    prepareEffect('hyperspeed');
-  };
 
   const syncVideoPlayback = () => {
     videoBackground?.syncPlayback(motionPreference.matches || !videoVisible || contextLost);
-  };
-
-  const setVideoVisibility = visible => {
-    if (visible === videoVisible) return;
-    videoVisible = visible;
-    syncVideoPlayback();
   };
 
   const sizeCanvas = ratio => {
@@ -574,7 +542,8 @@ function mountGalaxy(container, {
     const camera = CAMERA_DRIFT_OPTIONS;
     const reduce = motionPreference.matches;
     const warp = Math.max(state.driftWarp, controls.galaxyWarp);
-    const amplitude = (1 + (clamp(camera.warpDriftAmplitudeMultiplier, 1, 1.15) - 1) * warp) * controls.cameraDriftMultiplier;
+    const amplitude = (1 + (clamp(camera.warpDriftAmplitudeMultiplier, 1, 1.15) - 1) * warp) *
+      controls.cameraDriftMultiplier;
     const time = state.cameraTime;
     const x = reduce ? 0 : amplitude * camera.horizontalAmplitude * driftWave(time, camera.horizontalPeriod, 0.31, 0.64);
     const y = reduce ? 0 : amplitude * camera.verticalAmplitude * driftWave(time, camera.verticalPeriod, 1.48, 0.73);
@@ -588,49 +557,15 @@ function mountGalaxy(container, {
     };
   };
 
-  const render = (transition = routeTransition.getState()) => {
+  const render = (transition = routeTransition.getState(), elapsed = 0) => {
     if (contextLost) return;
-    nebulaLayer?.prepare(environmentForRoute(transition.currentRoute).nebula);
-    nebulaLayer?.prepare(environmentForRoute(transition.destinationRoute).nebula);
-    let { controls } = transition;
-    let overlay;
-    let view;
-    const effectFrame = controls.wormhole ?? controls.hyperspeed;
-    const effect = controls.hyperspeed ? 'hyperspeed' : 'lightTunnel';
-    const drawEffect = frame => {
-      if (effect === 'hyperspeed') {
-        view ??= cameraView(controls);
-        hyperspeedRenderer.render(frame, canvas.width, canvas.height, compactViewport.matches, view.focal);
-      } else {
-        lightTunnelRenderer.render(frame, canvas.width, canvas.height, viewportWidth);
-      }
-    };
-    if (effectFrame) {
-      try {
-        if (prepareEffect(effect)) {
-          if ((effectFrame.layerOpacity ?? 1) >= 1) {
-            setVideoVisibility(false);
-            const ratio = clamp(TRANSITION_CONFIG.lightTunnel.dpr, 0.1, 2);
-            const budget = compactViewport.matches ? BLACK_HOLE_OPTIONS.mobilePixelBudget : BLACK_HOLE_OPTIONS.desktopPixelBudget;
-            sizeCanvas(Math.min(ratio, Math.sqrt(budget / (viewportWidth * viewportHeight))));
-            drawEffect(effectFrame);
-            return;
-          }
-          overlay = effectFrame;
-        }
-      } catch {
-        // Restore the live scene if the tunnel cannot draw.
-        gl.disable(gl.BLEND);
-      }
-      if (!overlay) {
-        transition = routeTransition.finish();
-        controls = transition.controls;
-        view = undefined;
-      }
-    }
+    const { controls } = transition;
     const environment = environmentForRoute(transition.currentRoute);
     const showHole = environment.blackHole;
-    setVideoVisibility(showHole);
+    if (showHole !== videoVisible) {
+      videoVisible = showHole;
+      syncVideoPlayback();
+    }
     sizeCanvas(pixelRatio);
     const s = settings;
     s.palette.forEach((value, index) => colors.set(parse(value, [1, 1, 1]), index * 3));
@@ -638,19 +573,60 @@ function mountGalaxy(container, {
     const background = parse(s.backgroundColor, s.lightMode ? [1, 1, 1] : [0, 0, 0]);
     const palette = s.palette.length > 0;
     const repel = s.autoCenterRepulsion > 0 || (s.mouseRepulsion && s.repulsionStrength > 0 && state.active > 0);
-    const shaderBoost = Math.max(warpBoost(state, controls), (controls.starStretchMultiplier - 1) / 5);
+    const shaderBoost = warpBoost(state, controls);
     const warp = shaderBoost > 0;
     const base = variant(palette, false, false, true);
     if (!base) return;
     const program = (repel || warp ? variant(palette, repel, warp, false) : null) ?? base;
     const u = program.uniforms;
+    const view = cameraView(controls);
+    const destination = environmentForRoute(transition.destinationRoute);
+    const enteringNebula = destination.nebula === true;
+    const retreatingFromNebula = destination.blackHole && environmentForRoute(transition.sourceRoute).nebula &&
+      (transition.phase === 'departing' || transition.phase === 'travelling');
+    const nebulaMotion = sampleNebulaTransition(transition,
+      enteringNebula ? 1 : retreatingFromNebula ? -1 : 0, motionPreference.matches);
+    let nebulaView;
+    if (!environment.nebula && !enteringNebula && !retreatingFromNebula) {
+      nebulaLayer?.dispose();
+      nebulaLayer = undefined;
+      nebulaFailed = false;
+    } else if (!nebulaFailed) {
+      try {
+        const warmup = !nebulaLayer && nebulaMotion.opacity === 0;
+        nebulaLayer ??= createNebulaLayer(gl);
+        if (warmup || nebulaMotion.opacity > 0) {
+          // Prime the offscreen passes while the outgoing scene still covers the nebula.
+          const resolution = warmup ? Math.min(1, 128 / Math.max(viewportWidth, viewportHeight)) : 1;
+          nebulaView = nebulaLayer.render({
+            width: viewportWidth * resolution,
+            height: viewportHeight * resolution,
+            dpr: warmup ? 1 : window.devicePixelRatio || 1,
+            elapsed,
+            mouseX: pointer.x * 2 - 1,
+            mouseY: pointer.y * 2 - 1,
+            reducedMotion: motionPreference.matches,
+            anchor: view.focal,
+            scale: nebulaMotion.scale
+          });
+        }
+      } catch (error) {
+        nebulaLayer?.dispose();
+        nebulaLayer = undefined;
+        nebulaFailed = true;
+        console.warn('About nebula could not render', error);
+      }
+    }
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.useProgram(program.program);
     gl.bindVertexArray(vao);
     gl.uniform1f(u.uTime, state.time);
     gl.uniform2f(u.uResolution, canvas.width, canvas.height);
-    view ??= cameraView(controls);
-    const { focal: [focalX, focalY], roll } = view;
+    const { focal: [focalX, focalY] } = view;
+    let { roll } = view;
+    if (nebulaView) {
+      roll += (nebulaView.roll - roll) * nebulaMotion.opacity;
+    }
     gl.uniform2f(u.uFocal, focalX, focalY);
     gl.uniform2f(u.uCameraRoll, Math.cos(roll), Math.sin(roll));
     gl.uniform2f(u.uRotation, s.rotation[0], s.rotation[1]);
@@ -680,31 +656,25 @@ function mountGalaxy(container, {
     gl.uniform1f(u.uMode, mode);
     gl.uniform3fv(u.uBackground, background);
     gl.uniform1f(u.uOpacity, s.opacity);
+    gl.uniform1f(u.uHoleVisibility, controls.blackHoleVisibility);
     gl.uniform3f(u.uCrossing, controls.crossingDistortion, controls.peripheralLightStretch, controls.sceneVisibility);
-    nebulaLayer?.setUniforms(u, environment.nebula, transition, viewportWidth, viewportHeight,
-      view.drift, viewportWidth <= 760, motionPreference.matches);
+    if (nebulaLayer) nebulaLayer.composite(u, nebulaMotion.opacity);
+    else gl.uniform1f(u.uNebulaOpacity, 0);
     state.skipApproach ||= motionPreference.matches;
-    const farthestCorner = controls.blackHoleCrossingProgress > 0
-      ? Math.hypot(Math.max(focalX, 1 - focalX) * canvas.width, Math.max(focalY, 1 - focalY) * canvas.height)
-      : 0;
-    setBlackHoleUniforms(gl, u, showHole ? rays : null, viewportWidth, viewportHeight, pixelRatio, state.diskTime, state.skipApproach,
-      controls, farthestCorner);
+    const config = TRANSITION_CONFIG.blackHoleEntry;
+    const entry = showHole && controls.blackHoleApproachProgress > 0 ? {
+      approach: controls.blackHoleApproachProgress,
+      crossing: controls.blackHoleCrossingProgress,
+      approachRadius: Math.min(canvas.width, canvas.height) * config.approachShadowFill / 2,
+      coveringRadius: Math.hypot(Math.max(focalX, 1 - focalX) * canvas.width,
+        Math.max(focalY, 1 - focalY) * canvas.height) * config.shadowOverscan + 2
+    } : undefined;
+    setBlackHoleUniforms(gl, u, showHole ? rays : null, viewportWidth, viewportHeight, pixelRatio, state.diskTime, state.skipApproach, entry);
     const hasVideoFrame = showHole && videoBackground?.upload();
     gl.uniform1i(u.uHoleVideoActive, hasVideoFrame ? 1 : 0);
     gl.uniform1i(u.uHoleVideo, 1);
     videoBackground?.setUniforms(u);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    if (overlay?.layerOpacity > 0) {
-      try {
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-        drawEffect(overlay);
-      } catch {
-        routeTransition.finish();
-      } finally {
-        gl.disable(gl.BLEND);
-      }
-    }
   };
 
   const frame = now => {
@@ -732,15 +702,15 @@ function mountGalaxy(container, {
     state.time += dt * motion;
     state.diskTime += elapsed * motion;
     const flightDt = transition.inProgress ? elapsed : dt;
-    state.gloss += flightDt * flight * motion * controls.starTravelSpeedMultiplier;
-    state.depth += flightDt * flight * s.speed * motion * Math.max(1 + warpBoost(state, controls) * 14, controls.starTravelSpeedMultiplier);
+    state.gloss += flightDt * flight * motion;
+    state.depth += flightDt * flight * s.speed * motion * (1 + warpBoost(state, controls) * 14);
     state.angle += dt * s.rotationSpeed * motion;
     state.boost *= Math.exp(-dt * 1.3);
     if (state.boost < 0.001) {
       state.boost = 0;
       state.clickWarpActive = false;
     }
-    advanceCameraDrift(state, elapsed, motion, controls.cameraSpeedMultiplier, controls.galaxyWarp);
+    advanceCameraDrift(state, elapsed, motion, controls.galaxyWarp);
 
     const follow = 1 - Math.exp(-dt / 0.325);
     const engaged = s.mouseInteraction && pointer.inside && !reduce;
@@ -752,7 +722,7 @@ function mountGalaxy(container, {
     state.active += (target - state.active) * follow;
     if (Math.abs(target - state.active) < 0.001) state.active = target;
 
-    render(transition);
+    render(transition, elapsed);
     const busy = motion > 0 || state.boost > 0 || state.active !== target || state.reveal < 1 ||
       transition.inProgress;
     if (busy) wake();
@@ -762,7 +732,6 @@ function mountGalaxy(container, {
   const wake = () => {
     if (!raf && visible && !document.hidden && !contextLost) raf = requestAnimationFrame(frame);
   };
-  nebulaLayer = createNebulaLayer(gl, wake);
 
   const resize = () => {
     const s = settings;
@@ -834,7 +803,7 @@ function mountGalaxy(container, {
   intersection.observe(container);
 
   const events = new AbortController();
-  const disconnectTransition = routeTransition.connectRenderer(wake, prepareEffect);
+  const disconnectTransition = routeTransition.connectRenderer(wake);
   const options = { signal: events.signal, passive: true };
   const onPageHide = event => {
     cancelAnimationFrame(raf);
@@ -844,7 +813,6 @@ function mountGalaxy(container, {
     if (event.persisted) return;
 
     disconnectTransition();
-    cancelTunnelWarmup();
     events.abort();
     resizeObserver.disconnect();
     intersection.disconnect();
@@ -853,8 +821,6 @@ function mountGalaxy(container, {
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     programs.forEach(({ program }) => gl.deleteProgram(program));
     programs.clear();
-    lightTunnelRenderer?.dispose();
-    hyperspeedRenderer?.dispose();
     gl.deleteBuffer(buffer);
     gl.deleteVertexArray(vao);
     if (rays) gl.deleteTexture(rays.texture);
@@ -863,6 +829,8 @@ function mountGalaxy(container, {
   };
   canvas.addEventListener('webglcontextlost', () => {
     contextLost = true;
+    nebulaLayer?.dispose();
+    nebulaLayer = undefined;
     cancelAnimationFrame(raf);
     raf = 0;
     disconnectTransition();
@@ -882,19 +850,8 @@ function mountGalaxy(container, {
   if (videoBackground) {
     video.addEventListener('loadeddata', wake, options);
     video.addEventListener('seeked', wake, options);
-    syncVideoPlayback();
   }
   resize();
-
-  if (TRANSITION_CONFIG.enabled && !motionPreference.matches) {
-    if (window.requestIdleCallback) {
-      const idle = window.requestIdleCallback(warmEffects, { timeout: 1500 });
-      cancelTunnelWarmup = () => window.cancelIdleCallback(idle);
-    } else {
-      const timer = window.setTimeout(warmEffects, 0);
-      cancelTunnelWarmup = () => window.clearTimeout(timer);
-    }
-  }
 
   const repelling = settings.autoCenterRepulsion > 0 || (settings.mouseInteraction && settings.mouseRepulsion);
   const tinted = settings.palette.length > 0;

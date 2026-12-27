@@ -1,7 +1,7 @@
 import { routes } from './routes.js';
-import { routeTransition, TRANSITION_CONFIG } from './RouteTransition.js';
+import { isReturningHome, routeTransition, TRANSITION_CONFIG } from './RouteTransition.js';
 import { sampleNavigationScene } from './SceneTransition.js';
-import { preloadNebula } from './Nebula.js';
+import { installScrollNavigation } from './ScrollNavigation.js';
 
 const shell = document.querySelector('.shell');
 const header = document.querySelector('.site-header');
@@ -109,6 +109,8 @@ export function navigateWithTransition(destination) {
   if (!route) return false;
 
   const fromHome = currentRoute === homeRoute;
+  const returningHome = isReturningHome(currentRoute?.path, route.path);
+  const routeDelta = routes.indexOf(route) - routes.indexOf(currentRoute);
   const accepted = routeTransition.navigate(route.path, prepared => {
     if (url.href !== window.location.href) window.history.pushState(null, '', url);
     const restoreFocus = menuIsOpen();
@@ -121,14 +123,11 @@ export function navigateWithTransition(destination) {
     setMenu(false);
   }, {
     animate: TRANSITION_CONFIG.enabled && !reducedMotion.matches && !document.hidden && routeTransition.hasRenderer(),
-    fromHome,
-    prepare: signal => {
-      const page = route.load ? route.load({ signal }) : buildRouteShell(route);
-      const nebula = route.environment?.nebula;
-      return nebula ? Promise.all([page, preloadNebula(nebula)]).then(([prepared]) => prepared) : page;
-    },
+    routeDistance: Math.abs(routeDelta),
+    prepare: signal => route.load ? route.load({ signal }) : buildRouteShell(route),
     fallback: () => buildRouteShell(route),
-    sample: (phase, progress, eased, loadWait) => sampleNavigationScene(fromHome, phase, progress, eased, loadWait, route === homeRoute),
+    sample: (phase, eased, progress, duration) =>
+      sampleNavigationScene(phase, eased, progress, fromHome, returningHome, routeDelta < 0, duration),
     onChange: showNavigationFrame,
     onError: () => {
       if (window.location.href === url.href) window.location.reload();
@@ -202,12 +201,20 @@ if (initialRoute === homeRoute) currentRoute = initialRoute;
 else renderRoute(initialRoute);
 routeTransition.cancel(initialRoute.path);
 
+installScrollNavigation({
+  isBlocked: () => menuIsOpen() || routeTransition.getState().inProgress,
+  step(direction) {
+    const neighbor = routes[routes.indexOf(currentRoute) + direction];
+    return neighbor ? navigateWithTransition(neighbor.path.slice(1)) : false;
+  }
+});
+
 if (import.meta.env?.DEV) {
   window.portfolioTransition = Object.freeze({
     getState: routeTransition.getState,
     config: TRANSITION_CONFIG
   });
   import('./ApproachPreview.js').then(({ installApproachPreview }) => {
-    installApproachPreview({ isHome: () => currentRoute === homeRoute, reducedMotion });
+    installApproachPreview({ reducedMotion });
   });
 }
