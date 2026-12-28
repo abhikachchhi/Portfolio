@@ -684,8 +684,8 @@ function mountGalaxy(container, {
         headerHeight: Math.min(viewportHeight, document.querySelector('.site-header')?.offsetHeight ?? 0),
         elapsed, opacity: reveal, reducedMotion, scale, anchor,
         detailId: environment.projectId,
-        showTargets: environment.projectGalaxies && !environment.projectId && !transition.inProgress &&
-          (projectArrival === undefined || projectArrival === 1),
+        showTargets: Boolean(environment.projectGalaxies && !environment.projectId && !transition.inProgress &&
+          (projectArrival === undefined || projectArrival === 1)),
         allowWarmup: transition.phase !== 'departing',
         drift,
         mouseX: pointer.x * 2 - 1, mouseY: pointer.y * 2 - 1
@@ -734,7 +734,7 @@ function mountGalaxy(container, {
         mouseX: pointer.x * 2 - 1,
         mouseY: pointer.y * 2 - 1,
         reducedMotion,
-        showTargets: environment.constellation && !transition.inProgress && renderOpacity >= 0.99,
+        showTargets: Boolean(environment.constellation && !transition.inProgress && renderOpacity >= 0.99),
         transitionScale,
         anchor
       });

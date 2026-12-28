@@ -3,16 +3,16 @@ import { smoothstep, TRANSITION_CONFIG } from './RouteTransition.js';
 export const PROJECT_FLIGHT = {
   nebulaDepartureMs: 390,
   nebulaTravelOverlapMs: 150,
-  nebulaFlyThroughDistance: 14,
+  nebulaFlyThroughDistance: 26,
   nebulaFadeStart: 0.33,
   galaxyDepartureMs: 450,
   galaxyRevealTravelStart: 0.20, // Fraction of star travel before the galaxies appear
   galaxyTravelShare: 0.62, // Fraction of the growth completed before braking
   galaxyStartScale: 0.06,
-  galaxyFlyThroughScale: 3.2,
+  galaxyFlyThroughScale: 9.5,
   galaxyRevealCatchupSeconds: 0.52,
   constellationStartScale: 0.10,
-  constellationFlyThroughScale: 3.4,
+  constellationFlyThroughScale: 10.0,
   voyagerStartScale: 0.05
 };
 
@@ -276,7 +276,7 @@ export function sampleCosmicPosition(transition, srcIdx, destIdx) {
 
 export function sampleLandmarkNebula(worldPos) {
   const delta = worldPos - 1;
-  if (delta <= -0.88 || delta >= 0.78) {
+  if (delta <= -0.88 || delta >= 0.85) {
     return { visible: false, opacity: 0, scale: 0.04, cameraOffset: 0 };
   }
   if (delta < 0) {
@@ -288,10 +288,10 @@ export function sampleLandmarkNebula(worldPos) {
       cameraOffset: 0
     };
   }
-  const t = clampUnit(delta / 0.78);
+  const t = clampUnit(delta / 0.85);
   return {
     visible: true,
-    opacity: 1 - smoothstep(clampUnit((t - 0.30) / 0.70)),
+    opacity: 1 - smoothstep(clampUnit((t - 0.62) / 0.38)),
     scale: 1,
     cameraOffset: -PROJECT_FLIGHT.nebulaFlyThroughDistance * t
   };
@@ -299,7 +299,7 @@ export function sampleLandmarkNebula(worldPos) {
 
 export function sampleLandmarkGalaxies(worldPos) {
   const delta = worldPos - 2;
-  if (delta <= -0.82 || delta >= 0.72) {
+  if (delta <= -0.82 || delta >= 0.85) {
     return { visible: false, opacity: 0, scale: 1 };
   }
   if (delta < 0) {
@@ -310,17 +310,17 @@ export function sampleLandmarkGalaxies(worldPos) {
       scale: PROJECT_FLIGHT.galaxyStartScale ** (1 - p)
     };
   }
-  const t = clampUnit(delta / 0.72);
+  const t = clampUnit(delta / 0.85);
   return {
     visible: true,
-    opacity: 1 - smoothstep(clampUnit((t - 0.32) / 0.68)),
+    opacity: 1 - smoothstep(clampUnit((t - 0.68) / 0.32)),
     scale: PROJECT_FLIGHT.galaxyFlyThroughScale ** t
   };
 }
 
 export function sampleLandmarkConstellation(worldPos) {
   const delta = worldPos - 3;
-  if (delta <= -0.82 || delta >= 0.72) {
+  if (delta <= -0.82 || delta >= 0.85) {
     return { visible: false, opacity: 0, scale: 1 };
   }
   if (delta < 0) {
@@ -331,10 +331,10 @@ export function sampleLandmarkConstellation(worldPos) {
       scale: PROJECT_FLIGHT.constellationStartScale ** (1 - p)
     };
   }
-  const t = clampUnit(delta / 0.72);
+  const t = clampUnit(delta / 0.85);
   return {
     visible: true,
-    opacity: 1 - smoothstep(clampUnit((t - 0.30) / 0.70)),
+    opacity: 1 - smoothstep(clampUnit((t - 0.72) / 0.28)),
     scale: PROJECT_FLIGHT.constellationFlyThroughScale ** t
   };
 }

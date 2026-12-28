@@ -275,7 +275,7 @@ export function projectConstellation(config, {
 
   const anchorX = anchor[0] * width;
   const anchorY = (1 - anchor[1]) * height;
-  const starScaleMult = transitionScale === 1 ? 1 : Math.max(0.35, Math.min(2.2, transitionScale ** 0.5));
+  const starScaleMult = transitionScale === 1 ? 1 : Math.max(0.35, Math.min(4.8, transitionScale ** 0.65));
 
   const stars = config.stars.map(star => {
     const z = star.position.z ?? 0;
@@ -509,7 +509,7 @@ export function createConstellationLayer(gl, config = CONSTELLATION_CONFIG, targ
     mouseX = 0,
     mouseY = 0,
     reducedMotion = false,
-    showTargets = true,
+    showTargets = false,
     transitionScale = 1,
     anchor = [0.5, 0.5]
   }) {

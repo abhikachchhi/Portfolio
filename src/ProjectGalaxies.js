@@ -137,7 +137,12 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
 
   const systems = [];
   const material = new THREE.ShaderMaterial({
-    uniforms: { galaxy: { value: null }, opacity: { value: 1 }, edgeFade: { value: 1 } },
+    uniforms: {
+      galaxy: { value: null },
+      opacity: { value: 1 },
+      edgeFade: { value: 1 },
+      rect: { value: new THREE.Vector4(0, 0, 1, 1) }
+    },
     vertexShader: `
       varying vec2 screen;
       void main() {
@@ -148,11 +153,14 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
       uniform sampler2D galaxy;
       uniform float opacity;
       uniform float edgeFade;
+      uniform vec4 rect;
       varying vec2 screen;
       void main() {
-        vec2 margin = min(screen, 1.0 - screen);
+        vec2 local = (screen - rect.xy) / max(rect.zw, vec2(0.0001));
+        if (local.x < 0.0 || local.x > 1.0 || local.y < 0.0 || local.y > 1.0) discard;
+        vec2 margin = min(local, 1.0 - local);
         float fade = mix(1.0, smoothstep(0.0, 0.055, min(margin.x, margin.y)), edgeFade);
-        vec3 light = texture2D(galaxy, screen).rgb * (fade * opacity);
+        vec3 light = texture2D(galaxy, local).rgb * (fade * opacity);
         gl_FragColor = vec4(light, max(light.r, max(light.g, light.b)));
       }`,
     toneMapped: false,
@@ -282,7 +290,7 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
   }
 
   function render({ width, height, headerHeight, elapsed, reducedMotion, opacity, mouseX, mouseY,
-    scale = 1, anchor = [0.5, 0.5], drift = [0, 0], showTargets = true, allowWarmup = true, detailId }) {
+    scale = 1, anchor = [0.5, 0.5], drift = [0, 0], showTargets = false, allowWarmup = true, detailId }) {
     lastReducedMotion = Boolean(reducedMotion);
     syncDetail(detailId);
     const ratioX = gl.drawingBufferWidth / width;
@@ -366,6 +374,7 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
           material.uniforms.galaxy.value = composer.readBuffer.texture;
           material.uniforms.opacity.value = opacity * config.opacity;
           material.uniforms.edgeFade.value = 0;
+          material.uniforms.rect.value.set(0, 0, 1, 1);
           quad.render(renderer);
           continue;
         }
@@ -440,23 +449,24 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
         system.focusLight += (light - system.focusLight) * blend;
         renderer.setRenderTarget(null);
         const totalScale = (aligned ? aligned.scale : 1) * scale;
-        const shownWidth = Math.max(1, Math.round(w * totalScale));
-        const shownHeight = Math.max(1, Math.round(h * totalScale));
+        const shownWidth = Math.max(1, w * totalScale);
+        const shownHeight = Math.max(1, h * totalScale);
         const centerX = (aligned ? aligned.cx : baseCenterX) * ratioX;
         const centerY = (height - (aligned ? aligned.cy : baseCenterY)) * ratioY;
         const anchorX = anchor[0] * gl.drawingBufferWidth;
-        const anchorY = anchor[1] * gl.drawingBufferHeight;
+        const anchorY = (anchor[1]) * gl.drawingBufferHeight;
         const shownCenterX = anchorX + (centerX - anchorX) * scale;
         const shownCenterY = anchorY + (centerY - anchorY) * scale;
-        renderer.setViewport(
-          Math.round(shownCenterX - shownWidth / 2),
-          Math.round(shownCenterY - shownHeight / 2),
-          shownWidth,
-          shownHeight
-        );
+        renderer.setViewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
         material.uniforms.galaxy.value = composer.readBuffer.texture;
         material.uniforms.opacity.value = opacity * config.opacity * system.focusLight * systemOpacity;
         material.uniforms.edgeFade.value = 1;
+        material.uniforms.rect.value.set(
+          (shownCenterX - shownWidth / 2) / gl.drawingBufferWidth,
+          (shownCenterY - shownHeight / 2) / gl.drawingBufferHeight,
+          shownWidth / gl.drawingBufferWidth,
+          shownHeight / gl.drawingBufferHeight
+        );
         quad.render(renderer);
       }
     } finally {
