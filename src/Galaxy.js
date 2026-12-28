@@ -5,7 +5,7 @@
 
 import { BLACK_HOLE_GLSL, BLACK_HOLE_OPTIONS, createBlackHoleRays, setBlackHoleUniforms } from './BlackHole.js';
 import { BLACK_HOLE_VIDEO_GLSL, createBlackHoleVideo } from './BlackHoleVideo.js';
-import { routeTransition, TRANSITION_CONFIG } from './RouteTransition.js';
+import { routeTransition, smoothstep, TRANSITION_CONFIG } from './RouteTransition.js';
 import { environmentForRoute } from './routes.js';
 import { createNebulaLayer, NEBULA_COMPOSITE_GLSL, sampleNebulaTransition } from './Nebula.js';
 
@@ -19,6 +19,12 @@ const GALAXY_OPTIONS = {
   mouseRepulsion: false,
   clickWarp: true,
   layers: 4
+};
+
+const PROJECT_STARFIELD = {
+  visibleFraction: 0.48,
+  cruiseSpeedMultiplier: 0.30,
+  fullSpeedBoost: 0.65
 };
 
 const CAMERA_DRIFT_OPTIONS = {
@@ -81,6 +87,7 @@ uniform vec2 uRotation;
 uniform float uGloss;
 uniform float uDepth;
 uniform float uDensity;
+uniform float uStarPresence;
 uniform float uHueShift;
 uniform float uSpeed;
 uniform vec2 uMouse;
@@ -164,6 +171,12 @@ vec3 StarLayer(vec2 uv, vec2 radial, vec2 repelAt, float pushCells, float spread
     for (int x = -1; x <= 1; x++) {
       vec2 offset = vec2(float(x), float(y));
       vec2 si = id + offset;
+      float presence = 1.0;
+      if (uStarPresence < 1.0) {
+        // Keep the same star positions while progressively thinning the Projects backdrop.
+        presence = smoothstep(0.0, 0.10, uStarPresence + 0.10 - Hash21(si + vec2(37.1, 13.7)));
+        if (presence <= 0.0) continue;
+      }
       float seed = Hash21(si);
       float size = fract(seed * 345.32);
       float glossLocal = tri(uGloss / (PERIOD * seed + 1.0));
@@ -199,7 +212,7 @@ vec3 StarLayer(vec2 uv, vec2 radial, vec2 repelAt, float pushCells, float spread
       float star = Star(gv - offset - pad - shift, flareSize, radial, invReach);
       float twinkle = trisn(uTime * uSpeed + seed * 6.2831) * 0.5 + 1.0;
       twinkle = mix(1.0, twinkle, uTwinkleIntensity);
-      col += star * twinkle * size * base;
+      col += star * twinkle * size * base * presence;
     }
   }
   return col;
@@ -524,6 +537,10 @@ function mountGalaxy(container, {
   let pixelRatio = 1;
   let nebulaLayer;
   let nebulaFailed = false;
+  let projectGalaxies;
+  let projectModule;
+  let projectImport;
+  let projectsFailed = false;
   let videoVisible = false;
   let contextLost = false;
 
@@ -555,6 +572,49 @@ function mountGalaxy(container, {
       drift: [x, y],
       roll
     };
+  };
+
+  const renderProjectGalaxies = (environment, destination, opacity, elapsed) => {
+    if (!environment.projectGalaxies) {
+      projectGalaxies?.suspend();
+      projectsFailed = false;
+      if (!destination.projectGalaxies) return;
+    }
+    if (!projectModule) {
+      projectImport ??= import('./ProjectGalaxies.js').then(module => {
+        projectModule = module;
+        wake();
+      }).catch(error => {
+        console.warn('Projects galaxies could not load', error);
+      });
+      return;
+    }
+    if (!environment.projectGalaxies || opacity <= 0 || projectsFailed) return;
+
+    // Three.js renders into the shared context. Keep the raw renderer's video and ray-table bindings.
+    const textures = [gl.TEXTURE0, gl.TEXTURE1].map(unit => {
+      gl.activeTexture(unit);
+      return gl.getParameter(gl.TEXTURE_BINDING_2D);
+    });
+    try {
+      projectGalaxies ??= projectModule.createProjectGalaxyLayer(gl, document.querySelector('.shell'), wake);
+      projectGalaxies.render({
+        width: viewportWidth, height: viewportHeight,
+        headerHeight: Math.min(viewportHeight, document.querySelector('.site-header')?.offsetHeight ?? 0),
+        elapsed, opacity, reducedMotion: motionPreference.matches,
+        mouseX: pointer.x * 2 - 1, mouseY: pointer.y * 2 - 1
+      });
+    } catch (error) {
+      projectGalaxies?.suspend();
+      projectsFailed = true;
+      console.warn('Projects galaxies could not render', error);
+    } finally {
+      textures.forEach((texture, index) => {
+        gl.activeTexture(gl.TEXTURE0 + index);
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+      });
+      gl.activeTexture(gl.TEXTURE0);
+    }
   };
 
   const render = (transition = routeTransition.getState(), elapsed = 0) => {
@@ -633,6 +693,8 @@ function mountGalaxy(container, {
     gl.uniform1f(u.uGloss, state.gloss);
     gl.uniform1f(u.uDepth, state.depth);
     gl.uniform1f(u.uDensity, s.density);
+    const projectVisibility = environment.projectGalaxies ? controls.foregroundOpacity : 0;
+    gl.uniform1f(u.uStarPresence, 1 - (1 - PROJECT_STARFIELD.visibleFraction) * projectVisibility);
     gl.uniform1f(u.uHueShift, s.hueShift);
     gl.uniform1f(u.uSpeed, s.speed);
     gl.uniform2f(u.uMouse, state.mx, state.my);
@@ -675,6 +737,7 @@ function mountGalaxy(container, {
     gl.uniform1i(u.uHoleVideo, 1);
     videoBackground?.setUniforms(u);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    renderProjectGalaxies(environment, destination, controls.foregroundOpacity, elapsed);
   };
 
   const frame = now => {
@@ -698,13 +761,18 @@ function mountGalaxy(container, {
       state.boost = 0;
       state.active = 0;
     }
-    const flight = (s.starSpeed / 10) * (s.reverse ? -1 : 1) * controls.starFlightDirection;
-    state.time += dt * motion;
+    const projectVisibility = environmentForRoute(transition.currentRoute).projectGalaxies ? controls.foregroundOpacity : 0;
+    const boost = warpBoost(state, controls);
+    const activeWarp = state.clickWarpActive ? boost : MAX_WARP_BOOST * controls.galaxyWarp;
+    const speedBlend = smoothstep(clamp(activeWarp / PROJECT_STARFIELD.fullSpeedBoost, 0, 1));
+    const cruise = 1 - projectVisibility * (1 - PROJECT_STARFIELD.cruiseSpeedMultiplier) * (1 - speedBlend);
+    const flight = (s.starSpeed / 10) * (s.reverse ? -1 : 1) * controls.starFlightDirection * cruise;
+    state.time += dt * motion * cruise;
     state.diskTime += elapsed * motion;
     const flightDt = transition.inProgress ? elapsed : dt;
     state.gloss += flightDt * flight * motion;
-    state.depth += flightDt * flight * s.speed * motion * (1 + warpBoost(state, controls) * 14);
-    state.angle += dt * s.rotationSpeed * motion;
+    state.depth += flightDt * flight * s.speed * motion * (1 + boost * 14);
+    state.angle += dt * s.rotationSpeed * motion * cruise;
     state.boost *= Math.exp(-dt * 1.3);
     if (state.boost < 0.001) {
       state.boost = 0;
@@ -825,12 +893,15 @@ function mountGalaxy(container, {
     gl.deleteVertexArray(vao);
     if (rays) gl.deleteTexture(rays.texture);
     nebulaLayer?.dispose();
+    projectGalaxies?.dispose();
     videoBackground?.dispose();
   };
   canvas.addEventListener('webglcontextlost', () => {
     contextLost = true;
     nebulaLayer?.dispose();
     nebulaLayer = undefined;
+    projectGalaxies?.dispose();
+    projectGalaxies = undefined;
     cancelAnimationFrame(raf);
     raf = 0;
     disconnectTransition();

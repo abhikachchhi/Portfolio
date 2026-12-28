@@ -1,0 +1,127 @@
+.project-targets {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.project-target {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-primary);
+  pointer-events: none;
+}
+
+.project-target:focus-visible { outline: none; }
+
+.project-target__hit, .project-target__corners {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.project-target__hit, .project-target__label {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.project-target__corners.target-link {
+  --target-highlight: transparent;
+  --target-highlight-block-inset: 0px;
+  --target-highlight-inline-inset: 0px;
+  --target-corner-gap: var(--project-bracket-padding);
+  --target-corner-stroke: 1px;
+  --target-corner-length: 9px;
+  --target-corner-rest-scale: var(--project-bracket-scale, scale(1.08));
+  --target-duration: var(--project-target-duration);
+  position: absolute;
+  pointer-events: none;
+}
+
+.project-target__label {
+  position: absolute;
+  display: inline-grid;
+  justify-items: center;
+  gap: 3px;
+  max-width: min(12rem, 50vw);
+  padding: 4px 6px;
+  transform: translateX(-50%);
+  line-height: 1.25;
+  text-align: center;
+}
+
+.project-target__title.target-link {
+  --target-brackets: transparent;
+  --target-highlight-block-inset: -2px;
+  --target-highlight-inline-inset: -4px;
+  --target-duration: var(--project-target-duration);
+  font-family: var(--font-body);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0.055em;
+}
+
+.project-target__arrow, .project-target__stack {
+  opacity: 0;
+  transform: translateY(var(--project-metadata-shift));
+  transition: opacity var(--project-target-duration) var(--ease-interaction),
+    transform var(--project-target-duration) var(--ease-interaction);
+}
+
+.project-target__arrow {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 10px);
+  color: var(--color-accent);
+}
+
+.project-target__stack {
+  pointer-events: none;
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-label);
+  white-space: nowrap;
+}
+
+.project-target[data-active] .project-target__corners,
+.project-target:focus-visible .project-target__corners {
+  --target-opacity: 1;
+  --target-corner-transform: scale(1);
+}
+
+.project-target[data-active] .project-target__title,
+.project-target:focus-visible .project-target__title {
+  --target-opacity: 1;
+  --target-text: var(--target-highlighted-text);
+}
+
+.project-target[data-active] :is(.project-target__arrow, .project-target__stack),
+.project-target:focus-visible :is(.project-target__arrow, .project-target__stack) {
+  opacity: 1;
+  transform: none;
+}
+
+.project-target:focus-visible .project-target__label {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .project-target__label { min-height: 44px; }
+  .project-target__stack { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-targets .project-target { --project-target-duration: 0ms; }
+}
+
+@media (forced-colors: active) {
+  .project-target:focus-visible .project-target__label { outline-color: Highlight; }
+  .project-target[data-active] .project-target__title,
+  .project-target:focus-visible .project-target__title { --target-text: CanvasText; }
+}
