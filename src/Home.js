@@ -1,17 +1,53 @@
-const resumeLink = document.querySelector('[data-resume-url]');
-const resumeUrl = resumeLink?.dataset.resumeUrl.trim();
+import { SITE_CONTENT } from './SiteContent.js';
 
-if (resumeUrl) {
+const roleEl = document.querySelector('.home-role');
+if (roleEl) roleEl.textContent = SITE_CONTENT.home.roleLabel;
+
+const heroHeading = document.querySelector('.home .hero-heading');
+if (heroHeading) {
+  const period = document.createElement('span');
+  period.textContent = '.';
+  heroHeading.replaceChildren(document.createTextNode(SITE_CONTENT.home.heading), period);
+}
+
+const bioEl = document.querySelector('.home-bio');
+if (bioEl) bioEl.textContent = SITE_CONTENT.home.intro;
+
+const primaryCta = document.querySelector('.home-actions .button--primary');
+if (primaryCta) primaryCta.textContent = SITE_CONTENT.home.primaryCta.label;
+
+const resumeLink = document.querySelector('[data-resume-url]');
+if (resumeLink) resumeLink.textContent = SITE_CONTENT.home.secondaryCta.label;
+const resumeUrl = (SITE_CONTENT.links.resumeUrl || resumeLink?.dataset.resumeUrl || '').trim();
+
+if (resumeLink && resumeUrl) {
   resumeLink.href = resumeUrl;
   resumeLink.removeAttribute('aria-disabled');
   resumeLink.removeAttribute('role');
   resumeLink.classList.add('target-link');
 }
 
+const socialByLabel = {
+  GitHub: SITE_CONTENT.links.github.href,
+  Email: SITE_CONTENT.links.email.href,
+  LinkedIn: SITE_CONTENT.links.linkedin.href
+};
+for (const link of document.querySelectorAll('.profile-links a[aria-label]')) {
+  const href = socialByLabel[link.getAttribute('aria-label')];
+  if (href) link.href = href;
+}
+
 const locationLabel = document.querySelector('.home-location');
+const locationNameEl = locationLabel.querySelector('.home-location-name');
+if (SITE_CONTENT.identity.coordinates) {
+  locationLabel.dataset.coordinates = SITE_CONTENT.identity.coordinates;
+}
+if (SITE_CONTENT.identity.locationUpper) {
+  locationNameEl.textContent = SITE_CONTENT.identity.locationUpper;
+}
 const readout = locationLabel.querySelector('.home-location-readout');
 const coordinates = locationLabel.dataset.coordinates;
-const placeName = locationLabel.querySelector('.home-location-name').textContent.padStart(coordinates.length);
+const placeName = locationNameEl.textContent.padStart(coordinates.length);
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const coordinateHold = 350;
 const decodeDuration = 520;

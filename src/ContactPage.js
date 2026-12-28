@@ -1,29 +1,30 @@
 import { VOYAGER_CONFIG } from './VoyagerConfig.js';
+import { SITE_CONTENT } from './SiteContent.js';
 import './ContactPage.css';
 
 const CONTACTS = [
   {
     id: 'email',
-    label: 'Email',
-    value: 'abhikachchhi@gmail.com',
-    href: 'mailto:abhikachchhi@gmail.com',
+    label: SITE_CONTENT.links.email.label,
+    value: SITE_CONTENT.links.email.display,
+    href: SITE_CONTENT.links.email.href,
     external: false,
     copyable: true,
     icon: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 7 8.5 6 8.5-6"/></svg>`
   },
   {
     id: 'linkedin',
-    label: 'LinkedIn',
-    value: 'linkedin.com/in/abhishekkachchhi',
-    href: 'https://www.linkedin.com/in/abhishekkachchhi/',
+    label: SITE_CONTENT.links.linkedin.label,
+    value: SITE_CONTENT.links.linkedin.display,
+    href: SITE_CONTENT.links.linkedin.href,
     external: true,
     icon: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="4.5" cy="4.5" r="1.5"/><path d="M3 9h3v12H3zM10 21V9h3v1.7A4 4 0 0 1 21 13v8h-3v-7a2.5 2.5 0 0 0-5 0v7z"/></svg>`
   },
   {
     id: 'github',
-    label: 'GitHub',
-    value: 'github.com/abhikachchhi',
-    href: 'https://github.com/abhikachchhi',
+    label: SITE_CONTENT.links.github.label,
+    value: SITE_CONTENT.links.github.display,
+    href: SITE_CONTENT.links.github.href,
     external: true,
     icon: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.3 1.3-4.3-2.2-6-2.7m12 5v-3.4a3 3 0 0 0-.8-2.3c2.7-.3 5.6-1.3 5.6-6A4.7 4.7 0 0 0 18.5 6a4.4 4.4 0 0 0-.1-3.3s-1-.3-3.5 1.3a13.4 13.4 0 0 0-6 0C6.4 2.4 5.4 2.7 5.4 2.7A4.4 4.4 0 0 0 5.3 6 4.7 4.7 0 0 0 4 9.5c0 4.7 2.9 5.7 5.6 6a3 3 0 0 0-.8 2.3v3.5"/></svg>`
   }

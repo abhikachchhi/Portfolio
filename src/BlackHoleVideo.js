@@ -21,16 +21,28 @@ export function createBlackHoleVideo(gl, video) {
   video.muted = true;
   video.defaultPlaybackRate = playbackRate;
   video.playbackRate = playbackRate;
-  video.src = video.dataset.src;
+  let loaded = false;
   let uploadedAt = -Infinity;
   let uploadFailed = false;
   let textureWidth = 1;
   let textureHeight = 1;
 
+  function load() {
+    if (loaded || !video.dataset.src) return;
+    loaded = true;
+    video.src = video.dataset.src;
+    video.load();
+  }
+
   return {
+    load,
     syncPlayback(reducedMotion) {
-      if (reducedMotion || document.hidden) video.pause();
-      else video.play().catch(() => {});
+      if (reducedMotion || document.hidden) {
+        video.pause();
+      } else {
+        load();
+        video.play().catch(() => {});
+      }
     },
     upload() {
       if (uploadFailed || video.error) return false;

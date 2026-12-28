@@ -8,6 +8,8 @@ import { BLACK_HOLE_VIDEO_GLSL, createBlackHoleVideo } from './BlackHoleVideo.js
 import { routeTransition, smoothstep, TRANSITION_CONFIG } from './RouteTransition.js';
 import { environmentForRoute, routes } from './routes.js';
 import { completeProjectArrival } from './Navigation.js';
+import { introController } from './IntroController.js';
+import { INTRO_CONFIG } from './IntroConfig.js';
 import { createNebulaLayer, NEBULA_COMPOSITE_GLSL, sampleNebulaTransition } from './Nebula.js';
 import { createConstellationLayer } from './Constellation.js';
 import {
@@ -451,7 +453,10 @@ function mountGalaxy(container, {
     dpr
   };
   const canvas = container.querySelector('canvas');
-  if (!canvas) return;
+  if (!canvas) {
+    introController.markRendererReady({ fallback: true });
+    return;
+  }
   const gl = canvas.getContext('webgl2', {
     alpha: true,
     premultipliedAlpha: true,
@@ -459,7 +464,10 @@ function mountGalaxy(container, {
     depth: false,
     stencil: false
   });
-  if (!gl) return;
+  if (!gl) {
+    introController.markRendererReady({ fallback: true });
+    return;
+  }
 
   const parallel = gl.getExtension('KHR_parallel_shader_compile');
   const programs = new Map();
@@ -483,6 +491,7 @@ function mountGalaxy(container, {
   };
   if (!variant(settings.palette.length > 0, false, false, true)) {
     programs.forEach(found => found.program && gl.deleteProgram(found.program));
+    introController.markRendererReady({ fallback: true });
     return;
   }
 
@@ -492,6 +501,7 @@ function mountGalaxy(container, {
     gl.deleteBuffer(buffer);
     gl.deleteVertexArray(vao);
     programs.forEach(({ program }) => gl.deleteProgram(program));
+    introController.markRendererReady({ fallback: true });
     return;
   }
   gl.bindVertexArray(vao);
@@ -542,7 +552,7 @@ function mountGalaxy(container, {
     my: 0.5,
     active: 0,
     boost: 0,
-    reveal: settings.intro && !motionPreference.matches ? 0 : 1
+    reveal: introController.isActive() ? introController.getState().starfieldReveal : 1
   };
   let raf = 0;
   let last = 0;
@@ -580,12 +590,13 @@ function mountGalaxy(container, {
     if (canvas.height !== height) canvas.height = height;
   };
 
-  const cameraView = controls => {
+  const cameraView = (controls, intro) => {
     const camera = CAMERA_DRIFT_OPTIONS;
     const reduce = motionPreference.matches;
-    const warp = Math.max(state.driftWarp, controls.galaxyWarp);
+    const warp = Math.max(state.driftWarp, controls.galaxyWarp, intro?.active ? intro.warp : 0);
+    const driftScale = intro?.active ? intro.driftMultiplier : 1;
     const amplitude = (1 + (clamp(camera.warpDriftAmplitudeMultiplier, 1, 1.15) - 1) * warp) *
-      controls.cameraDriftMultiplier;
+      controls.cameraDriftMultiplier * driftScale;
     const time = state.cameraTime;
     const x = reduce ? 0 : amplitude * camera.horizontalAmplitude * driftWave(time, camera.horizontalPeriod, 0.31, 0.64);
     const y = reduce ? 0 : amplitude * camera.verticalAmplitude * driftWave(time, camera.verticalPeriod, 1.48, 0.73);
@@ -609,7 +620,7 @@ function mountGalaxy(container, {
     if (!neededNow) {
       projectGalaxies?.suspend();
       projectArrival = undefined;
-      if (!transition.inProgress && !reducedMotion && state.reveal >= 1 && !projectsFailed &&
+      if (!transition.inProgress && !reducedMotion && introController.canPreloadSecondary() && !projectsFailed &&
           (environment.nebula || environment.blackHole || environment.constellation || environment.voyager)) {
         if (!projectModule) {
           projectImport ??= import('./ProjectGalaxies.js').then(module => {
@@ -755,7 +766,7 @@ function mountGalaxy(container, {
     const neededNow = environment.voyager || (isTransitioning ? Boolean(pose?.visible) : Boolean(destination.voyager));
 
     if (!neededNow) {
-      if (!transition.inProgress && !reducedMotion && state.reveal >= 1 && !voyagerFailed &&
+      if (!transition.inProgress && !reducedMotion && introController.canPreloadSecondary() && !voyagerFailed &&
           (environment.constellation || environment.blackHole || environment.nebula ||
             (environment.projectGalaxies && projectGalaxies?.ready()))) {
         voyagerImport ??= import('./Voyager.js').then(module => {
@@ -821,7 +832,7 @@ function mountGalaxy(container, {
     }
   };
 
-  const render = (transition = routeTransition.getState(), elapsed = 0) => {
+  const render = (transition = routeTransition.getState(), elapsed = 0, intro = introController.getState()) => {
     if (contextLost) return;
     const { controls } = transition;
     const environment = environmentForRoute(transition.currentRoute);
@@ -842,13 +853,14 @@ function mountGalaxy(container, {
     const background = parse(s.backgroundColor, s.lightMode ? [1, 1, 1] : [0, 0, 0]);
     const palette = s.palette.length > 0;
     const repel = s.autoCenterRepulsion > 0 || (s.mouseRepulsion && s.repulsionStrength > 0 && state.active > 0);
-    const shaderBoost = Math.max(warpBoost(state, controls), projectStarStreak);
+    const introWarp = intro.active ? intro.warp : 0;
+    const shaderBoost = Math.max(warpBoost(state, controls), projectStarStreak, introWarp);
     const warp = shaderBoost > 0;
     const base = variant(palette, false, false, true);
     if (!base) return;
     const program = (repel || warp ? variant(palette, repel, warp, false) : null) ?? base;
     const u = program.uniforms;
-    const view = cameraView(controls);
+    const view = cameraView(controls, intro);
     const srcIdx = indexOfRoute(transition.sourceRoute);
     const destIdx = indexOfRoute(transition.destinationRoute);
     const cosmic = (transition.inProgress && !motionPreference.matches)
@@ -962,11 +974,11 @@ function mountGalaxy(container, {
     gl.uniform1i(u.uColorCount, s.palette.length);
     gl.uniform1f(u.uWarp, shaderBoost);
     const fade = Math.min(1, state.reveal / 0.35);
-    gl.uniform1f(u.uReveal, fade * fade * (3 - 2 * fade));
+    gl.uniform1f(u.uReveal, intro.active ? intro.starfieldReveal : fade * fade * (3 - 2 * fade));
     gl.uniform1f(u.uMode, mode);
     gl.uniform3fv(u.uBackground, background);
     gl.uniform1f(u.uOpacity, s.opacity);
-    gl.uniform1f(u.uHoleVisibility, controls.blackHoleVisibility);
+    gl.uniform1f(u.uHoleVisibility, controls.blackHoleVisibility * (intro.active ? intro.blackHoleVisibility : 1));
     gl.uniform3f(u.uCrossing, controls.crossingDistortion, controls.peripheralLightStretch, controls.sceneVisibility);
     if (nebulaLayer) nebulaLayer.composite(u, nebulaMotion.opacity);
     else gl.uniform1f(u.uNebulaOpacity, 0);
@@ -979,7 +991,8 @@ function mountGalaxy(container, {
       coveringRadius: Math.hypot(Math.max(focalX, 1 - focalX) * canvas.width,
         Math.max(focalY, 1 - focalY) * canvas.height) * config.shadowOverscan + 2
     } : undefined;
-    setBlackHoleUniforms(gl, u, showHole ? rays : null, viewportWidth, viewportHeight, pixelRatio, state.diskTime, state.skipApproach, entry);
+    const introHoleScale = intro.active ? intro.blackHoleScale : 1;
+    setBlackHoleUniforms(gl, u, showHole ? rays : null, viewportWidth, viewportHeight, pixelRatio, state.diskTime, state.skipApproach, entry, introHoleScale);
     const hasVideoFrame = showHole && videoBackground?.upload();
     gl.uniform1i(u.uHoleVideoActive, hasVideoFrame ? 1 : 0);
     gl.uniform1i(u.uHoleVideo, 1);
@@ -988,12 +1001,26 @@ function mountGalaxy(container, {
     renderProjectGalaxies(environment, destination, transition, elapsed, [focalX, focalY], view.drift, cosmic);
     renderConstellation(environment, destination, transition, controls.foregroundOpacity, elapsed, [focalX, focalY], view, cosmic);
     renderVoyager(environment, destination, transition, elapsed, [focalX, focalY], view, cosmic);
+
+    // Notify intro controller once the initial route's environment is ready.
+    const initialRoute = introController.getInitialRoute();
+    if (initialRoute === '/about' && (nebulaLayer || nebulaFailed)) {
+      introController.markEnvironmentReady('/about');
+    } else if ((initialRoute === '/projects' || initialRoute.startsWith('/projects/')) &&
+        (projectGalaxies?.ready() || projectsFailed)) {
+      introController.markEnvironmentReady(initialRoute);
+    } else if (initialRoute === '/experience' && (constellationLayer || constellationFailed)) {
+      introController.markEnvironmentReady('/experience');
+    } else if (initialRoute === '/contact' && (voyagerModule || voyagerFailed)) {
+      introController.markEnvironmentReady('/contact');
+    }
   };
 
   const frame = now => {
     raf = 0;
     if (!visible || document.hidden || contextLost) return;
     const transition = routeTransition.advance(now);
+    const intro = introController.step(now);
     const { controls } = transition;
     const s = settings;
     const reduce = motionPreference.matches;
@@ -1001,10 +1028,9 @@ function mountGalaxy(container, {
     const dt = clamp(elapsed, 0.0005, 0.05);
     last = now;
     const motion = s.disableAnimation || reduce ? 0 : 1;
-    if (s.intro && !reduce && state.reveal < 1) {
-      state.reveal = Math.min(1, state.reveal + dt / INTRO_SECONDS);
-      state.boost = Math.max(state.boost, Math.pow(1 - state.reveal, 2) * 1.4);
-    } else if (!s.intro || reduce) {
+    if (intro.active) {
+      state.reveal = intro.starfieldReveal;
+    } else {
       state.reveal = 1;
     }
     if (reduce) {
@@ -1012,8 +1038,9 @@ function mountGalaxy(container, {
       state.active = 0;
     }
     const projectVisibility = environmentForRoute(transition.currentRoute).projectGalaxies ? controls.foregroundOpacity : 0;
-    const boost = warpBoost(state, controls);
-    const activeWarp = state.clickWarpActive ? boost : MAX_WARP_BOOST * controls.galaxyWarp;
+    const introWarp = intro.active ? intro.warp : 0;
+    const boost = Math.max(warpBoost(state, controls), introWarp);
+    const activeWarp = state.clickWarpActive ? boost : Math.max(MAX_WARP_BOOST * controls.galaxyWarp, introWarp);
     const speedBlend = smoothstep(clamp(activeWarp / PROJECT_STARFIELD.fullSpeedBoost, 0, 1));
     const cruise = 1 - projectVisibility * (1 - PROJECT_STARFIELD.cruiseSpeedMultiplier) * (1 - speedBlend);
     const flight = (s.starSpeed / 10) * (s.reverse ? -1 : 1) * controls.starFlightDirection * cruise;
@@ -1028,7 +1055,7 @@ function mountGalaxy(container, {
       state.boost = 0;
       state.clickWarpActive = false;
     }
-    advanceCameraDrift(state, elapsed, motion, controls.galaxyWarp);
+    advanceCameraDrift(state, elapsed, motion, Math.max(controls.galaxyWarp, introWarp));
 
     const follow = 1 - Math.exp(-dt / 0.325);
     const engaged = s.mouseInteraction && pointer.inside && !reduce;
@@ -1040,11 +1067,11 @@ function mountGalaxy(container, {
     state.active += (target - state.active) * follow;
     if (Math.abs(target - state.active) < 0.001) state.active = target;
 
-    render(transition, elapsed);
-    const busy = motion > 0 || state.boost > 0 || state.active !== target || state.reveal < 1 ||
+    render(transition, elapsed, intro);
+    const busy = motion > 0 || state.boost > 0 || state.active !== target || intro.active ||
       transition.inProgress || (!projectsFailed && environmentForRoute(transition.currentRoute).projectGalaxies &&
         projectGalaxies && !projectGalaxies.ready()) ||
-      (!projectsFailed && !reduce && !transition.inProgress && state.reveal >= 1 &&
+      (!projectsFailed && !reduce && !transition.inProgress && introController.canPreloadSecondary() &&
         (environmentForRoute(transition.currentRoute).nebula || environmentForRoute(transition.currentRoute).blackHole ||
           environmentForRoute(transition.currentRoute).constellation || environmentForRoute(transition.currentRoute).voyager) &&
         projectModule && (!projectGalaxies || !projectGalaxies.ready())) ||
@@ -1130,15 +1157,21 @@ function mountGalaxy(container, {
 
   const events = new AbortController();
   const disconnectTransition = routeTransition.connectRenderer(wake);
+  const disconnectIntro = introController.connectRenderer(wake);
+  const disconnectPreload = introController.onPreloadReady(wake);
+  let introVideoTimeout = 0;
   const options = { signal: events.signal, passive: true };
   const onPageHide = event => {
     cancelAnimationFrame(raf);
     raf = 0;
     last = 0;
+    clearTimeout(introVideoTimeout);
     videoBackground?.pause();
     if (event.persisted) return;
 
     disconnectTransition();
+    disconnectIntro();
+    disconnectPreload();
     events.abort();
     resizeObserver.disconnect();
     intersection.disconnect();
@@ -1168,9 +1201,13 @@ function mountGalaxy(container, {
     projectGalaxies = undefined;
     cancelAnimationFrame(raf);
     raf = 0;
+    clearTimeout(introVideoTimeout);
     disconnectTransition();
+    disconnectIntro();
+    disconnectPreload();
     videoBackground?.pause();
     routeTransition.finish();
+    introController.finish();
   }, options);
 
   window.addEventListener('pointermove', onPointerMove, options);
@@ -1193,6 +1230,39 @@ function mountGalaxy(container, {
   if (settings.clickWarp || settings.intro) entry(tinted, false, true);
   if (repelling) entry(tinted, true, false);
   if (repelling && settings.clickWarp) entry(tinted, true, true);
+  introController.markRendererReady({ fallback: false });
+
+  // Track real initial-destination environment readiness without blocking other routes.
+  const initialRoute = introController.getInitialRoute();
+  if (initialRoute === '/') {
+    if (!videoBackground || !video) {
+      introController.markEnvironmentReady('/');
+    } else {
+      const doneVideo = () => {
+        clearTimeout(introVideoTimeout);
+        introVideoTimeout = 0;
+        introController.markEnvironmentReady('/');
+      };
+      videoBackground.load();
+      if (video.readyState >= 2) {
+        doneVideo();
+      } else {
+        video.addEventListener('progress', () => {
+          if (video.duration > 0 && Number.isFinite(video.duration) && video.buffered.length > 0) {
+            const bufferedEnd = video.buffered.end(video.buffered.length - 1);
+            introController.updateEnvironmentProgress(bufferedEnd / video.duration, true);
+          }
+        }, options);
+        video.addEventListener('loadeddata', doneVideo, { signal: events.signal, once: true });
+        video.addEventListener('canplay', doneVideo, { signal: events.signal, once: true });
+        video.addEventListener('error', doneVideo, { signal: events.signal, once: true });
+        introVideoTimeout = window.setTimeout(doneVideo, Math.max(500, INTRO_CONFIG.loading.videoTimeoutMs));
+      }
+    }
+  } else {
+    // Trigger wake so non-Home routes initialize their environment and mark readiness.
+    wake();
+  }
 }
 
 const galaxy = document.querySelector('.galaxy-container');

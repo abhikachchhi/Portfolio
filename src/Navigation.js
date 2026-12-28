@@ -1,10 +1,13 @@
 import { pageRoutes, projectRoutes, routes } from './routes.js';
 import { createProjectDetail } from './ProjectDetail.js';
 import { createContactPage } from './ContactPage.js';
+import { createAboutPage } from './AboutPage.js';
+import { SITE_CONTENT } from './SiteContent.js';
 import { isReturningHome, routeTransition, TRANSITION_CONFIG } from './RouteTransition.js';
 import { sampleNavigationScene } from './SceneTransition.js';
 import { installScrollNavigation } from './ScrollNavigation.js';
 import { isNebulaToProjects, isProjectsToNebula, PROJECT_FLIGHT } from './ProjectFlight.js';
+import { introController } from './IntroController.js';
 
 const shell = document.querySelector('.shell');
 const header = document.querySelector('.site-header');
@@ -42,8 +45,9 @@ function menuIsOpen() {
 
 function buildRouteShell(route) {
   if (route === homeRoute) return { nodes: homeContent, title: homeTitle };
-  if (route.path === '/contact') return { nodes: [createContactPage()], title: `${route.heading} — Abhi` };
-  if (route.project) return { nodes: [createProjectDetail(route.project, base)], title: `${route.heading} — Abhi` };
+  if (route.path === '/about') return { nodes: [createAboutPage(base)], title: `${route.heading} — ${SITE_CONTENT.identity.shortName}` };
+  if (route.path === '/contact') return { nodes: [createContactPage()], title: `${route.heading} — ${SITE_CONTENT.identity.shortName}` };
+  if (route.project) return { nodes: [createProjectDetail(route.project, base)], title: `${route.heading} — ${SITE_CONTENT.identity.shortName}` };
   const section = document.createElement('section');
   section.className = 'route-page';
   const heading = document.createElement('h1');
@@ -134,6 +138,7 @@ function showNavigationFrame(state) {
 }
 
 export function navigateWithTransition(destination) {
+  if (introController.isActive()) introController.skip({ immediate: true });
   const url = new URL(destination, base);
   const route = resolveRoute(url);
   if (!route) return false;

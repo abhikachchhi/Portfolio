@@ -12,6 +12,27 @@
     <link rel="stylesheet" href="/src/Home.css" />
     <link rel="stylesheet" href="/src/Galaxy.css" />
     <link rel="stylesheet" href="/src/ProjectDetail.css" />
+    <link rel="stylesheet" href="/src/IntroLoader.css" />
+    <script>
+      (function () {
+        var root = document.documentElement;
+        try {
+          if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            root.dataset.intro = 'instant';
+            return;
+          }
+          root.dataset.intro = 'loading';
+        } catch (e) {
+          root.dataset.intro = 'loading';
+        }
+      })();
+    </script>
+    <noscript>
+      <style>
+        .intro-loader, .intro-skip { display: none !important; }
+        html[data-intro] .shell { opacity: 1 !important; pointer-events: auto !important; }
+      </style>
+    </noscript>
     <script type="module" src="/src/Home.js"></script>
     <script type="module" src="/src/Navigation.js"></script>
     <script type="module" src="/src/Galaxy.js"></script>
@@ -54,10 +75,10 @@
             <div class="home-intro">
               <p class="home-role technical-label">SOFTWARE DEVELOPMENT / CYBERSECURITY</p>
               <h1 class="hero-heading" id="intro-title">Hi, I'm Abhi<span>.</span></h1>
-              <p class="home-bio text-muted">I build for the web and enjoy making complex things feel simple.</p>
+              <p class="home-bio text-muted">I build thoughtful digital experiences and explore the security behind them.</p>
               <div class="home-actions">
                 <a class="button button--primary target-link" href="%BASE_URL%projects" data-route>Explore my work</a>
-                <a class="button button--secondary resume-link" role="link" aria-disabled="true" data-resume-url="">Résumé</a>
+                <a class="button button--secondary resume-link" role="link" aria-disabled="true" data-resume-url="">Resume</a>
               </div>
             </div>
           </section>
@@ -91,6 +112,20 @@
           </p>
         </footer>
       </div>
+
+      <div class="intro-loader" role="status" aria-live="polite" aria-label="Loading portfolio">
+        <div class="intro-loader__content">
+          <div class="intro-loader__brand">
+            <span class="wordmark-star" aria-hidden="true">✦</span>
+            <span class="intro-loader__name">Abhi</span>
+          </div>
+          <div class="intro-loader__track" data-indeterminate="true" aria-hidden="true">
+            <div class="intro-loader__bar"></div>
+          </div>
+          <span class="intro-loader__percent technical-label" hidden></span>
+        </div>
+      </div>
+      <button class="intro-skip button target-link" type="button" hidden>Skip intro</button>
     </div>
   </body>
 </html>

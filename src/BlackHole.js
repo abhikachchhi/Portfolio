@@ -140,7 +140,7 @@ export function createBlackHoleRays(gl, mobile) {
   return { texture, reach, images };
 }
 
-export function setBlackHoleUniforms(gl, u, rays, width, height, pixelRatio, time, skipApproach, entry) {
+export function setBlackHoleUniforms(gl, u, rays, width, height, pixelRatio, time, skipApproach, entry, introScale = 1) {
   if (!rays) {
     gl.uniform2f(u.uHoleScale, 0, 0);
     return;
@@ -152,7 +152,7 @@ export function setBlackHoleUniforms(gl, u, rays, width, height, pixelRatio, tim
   const diameter = Math.min(maxDiameter, Math.max(minDiameter, width * options.size));
   const approach = skipApproach ? 1 : Math.min(1, time / Math.max(0.001, options.approachDuration));
   const apparentScale = 1 - (1 - options.initialScale) * (1 - approach) ** 3;
-  const cruiseRadius = diameter * apparentScale * pixelRatio / 2;
+  const cruiseRadius = diameter * apparentScale * introScale * pixelRatio / 2;
   // Grow the projected shadow past the viewport corners before switching to the stars.
   const targetRadius = entry ? Math.max(cruiseRadius, (
     entry.approachRadius + (entry.coveringRadius - entry.approachRadius) * entry.crossing

@@ -1,0 +1,151 @@
+.about-page {
+  padding-block: clamp(var(--space-64), 9svh, var(--space-96)) clamp(var(--space-64), 10svh, var(--space-96));
+}
+
+.about-column {
+  display: grid;
+  gap: clamp(var(--space-48), 7svh, var(--space-64));
+  max-inline-size: 42rem;
+}
+
+.about-intro {
+  display: grid;
+  gap: var(--space-24);
+}
+
+.about-heading {
+  color: var(--color-text-primary);
+  text-shadow: 0 2px 24px rgba(0, 0, 0, 0.72);
+}
+
+.about-prose {
+  display: grid;
+  gap: var(--space-16);
+  max-inline-size: 62ch;
+}
+
+.about-prose p {
+  margin: 0;
+  color: rgba(245, 242, 255, 0.84);
+  line-height: 1.72;
+  text-wrap: pretty;
+  text-shadow: 0 1px 16px rgba(0, 0, 0, 0.82);
+}
+
+.about-section {
+  display: grid;
+  gap: var(--space-24);
+  padding-block-start: var(--space-32);
+  border-top: var(--border-width) solid rgba(202, 187, 250, 0.16);
+}
+
+.about-label {
+  margin: 0;
+  color: var(--color-accent);
+  text-transform: uppercase;
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.78);
+}
+
+.about-interests {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-24) var(--space-32);
+  margin: 0;
+}
+
+.about-interest {
+  display: grid;
+  align-content: start;
+  gap: var(--space-8);
+  padding-block-start: var(--space-16);
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+.about-interest__title {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-family: var(--font-display);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: -0.01em;
+  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.8);
+}
+
+.about-interest__desc {
+  margin: 0;
+  font-size: var(--font-size-small);
+  line-height: 1.62;
+  text-wrap: pretty;
+  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.84);
+}
+
+.about-education {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.about-education__school {
+  color: var(--color-text-primary);
+  text-shadow: 0 1px 16px rgba(0, 0, 0, 0.78);
+}
+
+.about-education__meta {
+  margin: 0;
+  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.84);
+}
+
+.about-education__capstone {
+  margin: var(--space-8) 0 0;
+  max-inline-size: 60ch;
+  font-size: var(--font-size-small);
+  line-height: 1.65;
+  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.84);
+}
+
+.about-capstone-name,
+.about-capstone-link {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-medium);
+}
+
+.about-capstone-link {
+  text-decoration-color: rgba(202, 187, 250, 0.45);
+}
+
+.about-personal__heading {
+  color: var(--color-text-primary);
+  text-shadow: 0 2px 20px rgba(0, 0, 0, 0.75);
+}
+
+.about-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-16);
+  margin-block-start: var(--space-8);
+}
+
+.about-photo {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+}
+
+.about-photo img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: var(--radius-card);
+  border: var(--border-width) solid var(--color-border);
+}
+
+.about-photo figcaption {
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .about-interests {
+    grid-template-columns: 1fr;
+    gap: var(--space-24);
+  }
+}
