@@ -14,7 +14,7 @@ export const TRANSITION_CONFIG = Object.freeze({
   }),
   starFlight: Object.freeze({
     peakWarp: 1,
-    extraTravelPerSkippedPage: 250,
+    extraTravelPerSkippedPage: 420,
     previewTravel: 2000,
     recovery: 450
   }),

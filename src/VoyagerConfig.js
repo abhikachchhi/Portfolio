@@ -79,6 +79,7 @@ export const VOYAGER_CONFIG = {
   },
 
   transitions: {
+    startScale: 0.05,           // Initial distant apparent scale on approach
     approachDistance: 9.0,      // Extra camera distance during arrival/departure
     approachDurationMs: 900,
     acceleration: 0.25,

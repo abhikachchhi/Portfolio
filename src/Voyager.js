@@ -127,7 +127,7 @@ export function createVoyagerLayer(gl, onReady) {
   goldFill.position.set(...cfg.lighting.goldFillPosition);
   scene.add(goldFill);
 
-  const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 80);
+  const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 280);
   camera.position.set(0, 0, cfg.motion.viewingDistance.desktop);
 
   // Root transform hierarchy: placement -> idleDrift -> orientation -> model
@@ -345,7 +345,7 @@ export function createVoyagerLayer(gl, onReady) {
     });
   }
 
-  function render({ width, height, elapsed = 0, opacity = 1, arrivalProgress = 1, departureProgress = 0,
+  function render({ width, height, elapsed = 0, opacity = 1, scale = 1, anchor = [0.5, 0.5],
     drift = [0, 0], reducedMotion = false }) {
     if (disposed || !loaded || opacity <= 0.002) return;
 
@@ -373,14 +373,25 @@ export function createVoyagerLayer(gl, onReady) {
       renderer.shadowMap.enabled = useShadows;
     }
 
-    // Placement & scale per viewport tier
+    // Placement & scale per viewport tier, projecting strictly from the starfield vanishing point
+    const m = cfg.motion;
     const pos = cfg.model.position[tier] ?? cfg.model.position.desktop;
     const sc = cfg.model.scale[tier] ?? cfg.model.scale.desktop;
-    placementGroup.position.set(pos[0], pos[1], pos[2]);
+    const safeScale = Math.max(0.03, Math.min(1, scale));
+    const baseDist = m.viewingDistance[tier] ?? m.viewingDistance.desktop;
+    const zDist = baseDist / safeScale;
+    const halfH = zDist * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+    const halfW = halfH * camera.aspect;
+    const anchorX = (anchor[0] * 2 - 1) * halfW;
+    const anchorY = (anchor[1] * 2 - 1) * halfH;
+    placementGroup.position.set(
+      anchorX + (pos[0] - anchorX) * safeScale,
+      anchorY + (pos[1] - anchorY) * safeScale,
+      pos[2] * safeScale
+    );
     modelGroup.scale.setScalar(sc);
 
     // Subtle idle interstellar drift & camera hover (frozen under reduced motion)
-    const m = cfg.motion;
     if (reducedMotion) {
       driftGroup.position.set(0, 0, 0);
       driftGroup.rotation.set(0, 0, 0);
@@ -400,11 +411,8 @@ export function createVoyagerLayer(gl, onReady) {
       );
     }
 
-    // Arrival & departure 3D camera dolly along Z
-    const baseDist = m.viewingDistance[tier] ?? m.viewingDistance.desktop;
-    const approachOff = (1 - arrivalProgress) * cfg.transitions.approachDistance;
-    const departOff = departureProgress * (cfg.transitions.approachDistance * 0.85);
-    camera.position.set(0, 0, baseDist + approachOff + departOff);
+    // Exact perspective 3D camera travel along Z from far (5% size) to full viewing distance
+    camera.position.set(0, 0, zDist);
     camera.lookAt(0, 0, 0);
 
     // Transmission signal pulse response on contact link hover/focus

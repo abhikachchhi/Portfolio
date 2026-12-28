@@ -245,7 +245,9 @@ export function projectConstellation(config, {
   roll = 0,
   mouseX = 0,
   mouseY = 0,
-  reducedMotion = false
+  reducedMotion = false,
+  transitionScale = 1,
+  anchor = [0.5, 0.5]
 }) {
   const portrait = width / Math.max(1, height) < 1.12;
   const layout = portrait ? config.portrait : config;
@@ -271,6 +273,10 @@ export function projectConstellation(config, {
   const cosR = Math.cos(angle);
   const sinR = Math.sin(angle);
 
+  const anchorX = anchor[0] * width;
+  const anchorY = (1 - anchor[1]) * height;
+  const starScaleMult = transitionScale === 1 ? 1 : Math.max(0.35, Math.min(2.2, transitionScale ** 0.5));
+
   const stars = config.stars.map(star => {
     const z = star.position.z ?? 0;
     const localX = (star.position.x - 0.5) * areaWidth * spacing[0] * scale;
@@ -279,11 +285,14 @@ export function projectConstellation(config, {
     const ry = localX * sinR + localY * cosR;
     const px = reducedMotion ? 0 : mouseX * motion.perspectiveParallax * z;
     const py = reducedMotion ? 0 : -mouseY * motion.perspectiveParallax * z;
+    const baseX = centerX + offset[0] * areaWidth + rx + floatX + driftX + px;
+    const baseY = centerY + offset[1] * areaHeight + ry + floatY + driftY + py;
 
     return {
       ...star,
-      screenX: centerX + offset[0] * areaWidth + rx + floatX + driftX + px,
-      screenY: centerY + offset[1] * areaHeight + ry + floatY + driftY + py
+      screenX: transitionScale === 1 ? baseX : anchorX + (baseX - anchorX) * transitionScale,
+      screenY: transitionScale === 1 ? baseY : anchorY + (baseY - anchorY) * transitionScale,
+      transitionSizeMult: starScaleMult
     };
   });
 
@@ -500,7 +509,9 @@ export function createConstellationLayer(gl, config = CONSTELLATION_CONFIG, targ
     mouseX = 0,
     mouseY = 0,
     reducedMotion = false,
-    showTargets = true
+    showTargets = true,
+    transitionScale = 1,
+    anchor = [0.5, 0.5]
   }) {
     if (opacity <= 0.001 || width <= 0 || height <= 0) return;
     lastReducedMotion = Boolean(reducedMotion);
@@ -509,7 +520,7 @@ export function createConstellationLayer(gl, config = CONSTELLATION_CONFIG, targ
     let stars;
     let lines;
     let dt;
-    if (cachedFocusFrame && cachedFocusFrame.width === width && cachedFocusFrame.height === height) {
+    if (cachedFocusFrame && transitionScale === 1 && cachedFocusFrame.width === width && cachedFocusFrame.height === height) {
       snapshot = cachedFocusFrame.snapshot;
       stars = cachedFocusFrame.focused.stars;
       lines = cachedFocusFrame.focused.lines;
@@ -520,7 +531,8 @@ export function createConstellationLayer(gl, config = CONSTELLATION_CONFIG, targ
       if (!reducedMotion) time += dt;
       snapshot = focus.step(elapsed, lastReducedMotion);
       const projected = projectConstellation(config, {
-        width, height, headerHeight, time, drift, roll, mouseX, mouseY, reducedMotion: lastReducedMotion
+        width, height, headerHeight, time, drift, roll, mouseX, mouseY,
+        reducedMotion: lastReducedMotion, transitionScale, anchor
       });
       const focused = applyConstellationFocus(projected, snapshot, width, height, headerHeight, CONSTELLATION_FOCUS);
       stars = focused.stars;
@@ -653,7 +665,7 @@ export function createConstellationLayer(gl, config = CONSTELLATION_CONFIG, targ
       const rgb = hexToRGB(s.color ?? '#B6A6E0');
       starCenterData[i * 2] = s.screenX;
       starCenterData[i * 2 + 1] = s.screenY;
-      starParamData[i * 4] = style.baseRadiusPx * (s.size ?? 1) * (s.focusSizeMult ?? 1);
+      starParamData[i * 4] = style.baseRadiusPx * (s.size ?? 1) * (s.focusSizeMult ?? 1) * (s.transitionSizeMult ?? 1);
       starParamData[i * 4 + 1] = s.coreBrightness ?? 1;
       starParamData[i * 4 + 2] = s.glowIntensity ?? 1;
       starParamData[i * 4 + 3] = s.flareIntensity ?? 1;
@@ -673,6 +685,9 @@ export function createConstellationLayer(gl, config = CONSTELLATION_CONFIG, targ
 
     try {
       gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.disable(gl.SCISSOR_TEST);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE);
 

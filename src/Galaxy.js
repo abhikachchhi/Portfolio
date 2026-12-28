@@ -6,15 +6,22 @@
 import { BLACK_HOLE_GLSL, BLACK_HOLE_OPTIONS, createBlackHoleRays, setBlackHoleUniforms } from './BlackHole.js';
 import { BLACK_HOLE_VIDEO_GLSL, createBlackHoleVideo } from './BlackHoleVideo.js';
 import { routeTransition, smoothstep, TRANSITION_CONFIG } from './RouteTransition.js';
-import { environmentForRoute } from './routes.js';
+import { environmentForRoute, routes } from './routes.js';
 import { completeProjectArrival } from './Navigation.js';
 import { createNebulaLayer, NEBULA_COMPOSITE_GLSL, sampleNebulaTransition } from './Nebula.js';
 import { createConstellationLayer } from './Constellation.js';
 import {
-  advanceProjectArrival, isNebulaToProjects, isProjectsToNebula,
-  projectArrivalProgress, projectDepartureProgress, projectGalaxyScale,
-  PROJECT_FLIGHT, sampleNebulaFlyThrough
+  advanceProjectArrival, sampleCosmicPosition, sampleLandmarkConstellation,
+  sampleLandmarkGalaxies, sampleLandmarkNebula, sampleLandmarkVoyager
 } from './ProjectFlight.js';
+
+const routeIndexByPath = new Map(routes.map((route, index) => [route.path, index]));
+function indexOfRoute(path) {
+  if (!path) return -1;
+  if (routeIndexByPath.has(path)) return routeIndexByPath.get(path);
+  if (path.startsWith('/projects/')) return routeIndexByPath.get('/projects') ?? 2;
+  return -1;
+}
 
 const GALAXY_OPTIONS = {
   // The layout uses top-left coordinates. Both shaders use this bottom-left focal point.
@@ -592,15 +599,18 @@ function mountGalaxy(container, {
     };
   };
 
-  const renderProjectGalaxies = (environment, destination, transition, elapsed, anchor, drift) => {
+  const renderProjectGalaxies = (environment, destination, transition, elapsed, anchor, drift, cosmic) => {
     const reducedMotion = motionPreference.matches;
-    const leavingProjects = !reducedMotion && environmentForRoute(transition.sourceRoute).projectGalaxies &&
-      transition.inProgress && (transition.phase === 'departing' || transition.phase === 'travelling');
-    if (!environment.projectGalaxies && !destination.projectGalaxies && !leavingProjects) {
+    const isTransitioning = !reducedMotion && transition.inProgress;
+    const pose = isTransitioning && cosmic
+      ? (cosmic.active ? sampleLandmarkGalaxies(cosmic.worldPos) : { visible: false, opacity: 0, scale: 1 })
+      : null;
+    const neededNow = environment.projectGalaxies || (isTransitioning ? Boolean(pose?.visible) : Boolean(destination.projectGalaxies));
+    if (!neededNow) {
       projectGalaxies?.suspend();
       projectArrival = undefined;
       if (!transition.inProgress && !reducedMotion && state.reveal >= 1 && !projectsFailed &&
-          (environment.nebula || environment.blackHole)) {
+          (environment.nebula || environment.blackHole || environment.constellation || environment.voyager)) {
         if (!projectModule) {
           projectImport ??= import('./ProjectGalaxies.js').then(module => {
             projectModule = module;
@@ -636,8 +646,8 @@ function mountGalaxy(container, {
       }
       return;
     }
-    if (reducedMotion) projectArrival = undefined;
-    else if (destination.projectGalaxies) projectArrival ??= 0;
+    const isSkippedLandmark = isTransitioning && !environment.projectGalaxies && !destination.projectGalaxies;
+    if (isSkippedLandmark && !projectGalaxies?.ready()) return;
     if (!projectModule) {
       projectImport ??= import('./ProjectGalaxies.js').then(module => {
         projectModule = module;
@@ -648,23 +658,19 @@ function mountGalaxy(container, {
       return;
     }
     if (projectsFailed) return;
+
     let reveal;
     let scale;
-    if (leavingProjects) {
+    if (pose) {
       projectArrival = undefined;
-      const departure = projectDepartureProgress(transition);
-      reveal = smoothstep(clamp(departure * 2, 0, 1)) * transition.controls.sceneVisibility;
-      scale = projectGalaxyScale(departure);
+      reveal = pose.opacity * transition.controls.sceneVisibility;
+      scale = pose.scale;
     } else {
-      const arriving = projectArrival !== undefined && (destination.projectGalaxies || !transition.inProgress);
-      if (arriving && projectGalaxies?.ready()) {
-        projectArrival = advanceProjectArrival(projectArrival, projectArrivalProgress(transition), elapsed);
-      }
-      const opacity = transition.controls.foregroundOpacity;
-      const arrivalOpacity = projectArrival === undefined ? 1 : smoothstep(clamp(projectArrival * 2, 0, 1));
-      reveal = arrivalOpacity * (arriving ? transition.controls.sceneVisibility : opacity);
-      scale = projectGalaxyScale(projectArrival ?? 1);
+      projectArrival = undefined;
+      reveal = environment.projectGalaxies ? transition.controls.foregroundOpacity : 0;
+      scale = 1;
     }
+    if (reveal <= 0.002) return;
 
     // Three.js renders into the shared context. Keep the raw renderer's video and ray-table bindings.
     const textures = [gl.TEXTURE0, gl.TEXTURE1].map(unit => {
@@ -697,14 +703,24 @@ function mountGalaxy(container, {
     }
   };
 
-  const renderConstellation = (environment, transition, opacity, elapsed, view) => {
-    if (!environment.constellation) {
+  const renderConstellation = (environment, destination, transition, opacity, elapsed, anchor, view, cosmic) => {
+    const reducedMotion = motionPreference.matches;
+    const isTransitioning = !reducedMotion && transition.inProgress;
+    const pose = isTransitioning && cosmic
+      ? (cosmic.active ? sampleLandmarkConstellation(cosmic.worldPos) : { visible: false, opacity: 0, scale: 1 })
+      : null;
+    const passesConstellation = isTransitioning && cosmic && cosmic.minPos <= 3 && cosmic.maxPos >= 3;
+    if (!environment.constellation && !pose?.visible && !passesConstellation) {
       constellationLayer?.dispose();
       constellationLayer = undefined;
       constellationFailed = false;
       return;
     }
-    if (opacity <= 0 || constellationFailed) return;
+    if (constellationFailed) return;
+
+    const renderOpacity = pose ? pose.opacity * transition.controls.sceneVisibility : opacity;
+    const transitionScale = pose ? pose.scale : 1;
+    if (renderOpacity <= 0.002) return;
     try {
       constellationLayer ??= createConstellationLayer(gl, undefined, document.querySelector('.shell'), wake);
       constellationLayer.render({
@@ -712,13 +728,15 @@ function mountGalaxy(container, {
         height: viewportHeight,
         headerHeight: Math.min(viewportHeight, document.querySelector('.site-header')?.offsetHeight ?? 0),
         elapsed,
-        opacity,
+        opacity: renderOpacity,
         drift: view.drift,
         roll: view.roll,
         mouseX: pointer.x * 2 - 1,
         mouseY: pointer.y * 2 - 1,
-        reducedMotion: motionPreference.matches,
-        showTargets: environment.constellation && !transition.inProgress && opacity >= 0.99
+        reducedMotion,
+        showTargets: environment.constellation && !transition.inProgress && renderOpacity >= 0.99,
+        transitionScale,
+        anchor
       });
     } catch (error) {
       constellationLayer?.dispose();
@@ -728,15 +746,18 @@ function mountGalaxy(container, {
     }
   };
 
-  const renderVoyager = (environment, destination, transition, elapsed, view) => {
+  const renderVoyager = (environment, destination, transition, elapsed, anchor, view, cosmic) => {
     const reducedMotion = motionPreference.matches;
-    const leavingVoyager = !reducedMotion && environmentForRoute(transition.sourceRoute).voyager &&
-      transition.inProgress && (transition.phase === 'departing' || transition.phase === 'travelling');
-    const enteringVoyager = Boolean(destination.voyager);
+    const isTransitioning = !reducedMotion && transition.inProgress;
+    const pose = isTransitioning && cosmic
+      ? (cosmic.active ? sampleLandmarkVoyager(cosmic.worldPos) : { visible: false, opacity: 0, scale: 0.05 })
+      : null;
+    const neededNow = environment.voyager || (isTransitioning ? Boolean(pose?.visible) : Boolean(destination.voyager));
 
-    if (!environment.voyager && !enteringVoyager && !leavingVoyager) {
+    if (!neededNow) {
       if (!transition.inProgress && !reducedMotion && state.reveal >= 1 && !voyagerFailed &&
-          (environment.constellation || environment.blackHole)) {
+          (environment.constellation || environment.blackHole || environment.nebula ||
+            (environment.projectGalaxies && projectGalaxies?.ready()))) {
         voyagerImport ??= import('./Voyager.js').then(module => {
           voyagerModule = module;
           wake();
@@ -766,27 +787,9 @@ function mountGalaxy(container, {
     }
     if (voyagerFailed) return;
 
-    let opacity = 1;
-    let arrivalProgress = 1;
-    let departureProgress = 0;
-
-    if (!reducedMotion && transition.inProgress) {
-      if (leavingVoyager) {
-        const p = transition.phase === 'departing'
-          ? transition.easedPhaseProgress * 0.45
-          : 0.45 + transition.easedPhaseProgress * 0.55;
-        departureProgress = p;
-        opacity = 1 - smoothstep(clamp((p - 0.25) / 0.75, 0, 1));
-      } else if (enteringVoyager || environment.voyager) {
-        if (transition.phase === 'travelling') {
-          arrivalProgress = transition.easedPhaseProgress * 0.55;
-          opacity = smoothstep(clamp(transition.phaseProgress * 1.6, 0, 1));
-        } else if (transition.phase === 'arriving') {
-          arrivalProgress = 0.55 + transition.easedPhaseProgress * 0.45;
-          opacity = 1;
-        }
-      }
-    }
+    const opacity = pose ? pose.opacity * transition.controls.sceneVisibility : (environment.voyager ? 1 : 0);
+    const scale = pose ? pose.scale : 1;
+    if (opacity <= 0.002) return;
 
     const textures = [gl.TEXTURE0, gl.TEXTURE1].map(unit => {
       gl.activeTexture(unit);
@@ -799,8 +802,8 @@ function mountGalaxy(container, {
         height: viewportHeight,
         elapsed,
         opacity,
-        arrivalProgress,
-        departureProgress,
+        scale,
+        anchor,
         drift: view.drift,
         reducedMotion
       });
@@ -827,7 +830,9 @@ function mountGalaxy(container, {
       videoVisible = showHole;
       syncVideoPlayback();
     }
-    const renderRatio = (environment.projectGalaxies || environment.constellation || environment.voyager)
+    const destination = environmentForRoute(transition.destinationRoute);
+    const renderRatio = (environment.projectGalaxies || environment.constellation || environment.voyager ||
+        destination.projectGalaxies || destination.constellation || destination.voyager)
       ? Math.min(settings.dpr || window.devicePixelRatio || 1, 2)
       : pixelRatio;
     sizeCanvas(renderRatio);
@@ -844,19 +849,17 @@ function mountGalaxy(container, {
     const program = (repel || warp ? variant(palette, repel, warp, false) : null) ?? base;
     const u = program.uniforms;
     const view = cameraView(controls);
-    const destination = environmentForRoute(transition.destinationRoute);
-    const enteringNebula = destination.nebula === true;
-    const flyingThroughNebula = !motionPreference.matches && isNebulaToProjects(transition.sourceRoute, transition.destinationRoute) &&
-      (transition.phase === 'departing' || transition.phase === 'travelling');
-    const reversingThroughNebula = !motionPreference.matches && isProjectsToNebula(transition.sourceRoute, transition.destinationRoute) &&
-      transition.inProgress;
-    const retreatingFromNebula = destination.blackHole && environmentForRoute(transition.sourceRoute).nebula &&
-      (transition.phase === 'departing' || transition.phase === 'travelling');
-    const nebulaMotion = flyingThroughNebula ? sampleNebulaFlyThrough(transition)
-      : reversingThroughNebula ? sampleNebulaFlyThrough(transition, true)
-      : sampleNebulaTransition(transition, enteringNebula ? 1 : retreatingFromNebula ? -1 : 0, motionPreference.matches);
+    const srcIdx = indexOfRoute(transition.sourceRoute);
+    const destIdx = indexOfRoute(transition.destinationRoute);
+    const cosmic = (transition.inProgress && !motionPreference.matches)
+      ? sampleCosmicPosition(transition, srcIdx, destIdx)
+      : null;
+    const passesNebula = Boolean(cosmic && cosmic.minPos <= 1 && cosmic.maxPos >= 1);
+    const nebulaMotion = cosmic
+      ? (cosmic.active ? sampleLandmarkNebula(cosmic.worldPos) : { visible: false, opacity: 0, scale: 0.04, cameraOffset: 0 })
+      : sampleNebulaTransition(transition, 0, motionPreference.matches);
     let nebulaView;
-    if (!environment.nebula && !enteringNebula && !retreatingFromNebula && !flyingThroughNebula && !reversingThroughNebula) {
+    if (!environment.nebula && !nebulaMotion.visible && !passesNebula) {
       nebulaLayer?.dispose();
       nebulaLayer = undefined;
       nebulaFailed = false;
@@ -982,9 +985,9 @@ function mountGalaxy(container, {
     gl.uniform1i(u.uHoleVideo, 1);
     videoBackground?.setUniforms(u);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    renderConstellation(environment, transition, controls.foregroundOpacity, elapsed, view);
-    renderVoyager(environment, destination, transition, elapsed, view);
-    renderProjectGalaxies(environment, destination, transition, elapsed, [focalX, focalY], view.drift);
+    renderProjectGalaxies(environment, destination, transition, elapsed, [focalX, focalY], view.drift, cosmic);
+    renderConstellation(environment, destination, transition, controls.foregroundOpacity, elapsed, [focalX, focalY], view, cosmic);
+    renderVoyager(environment, destination, transition, elapsed, [focalX, focalY], view, cosmic);
   };
 
   const frame = now => {
@@ -1042,7 +1045,8 @@ function mountGalaxy(container, {
       transition.inProgress || (!projectsFailed && environmentForRoute(transition.currentRoute).projectGalaxies &&
         projectGalaxies && !projectGalaxies.ready()) ||
       (!projectsFailed && !reduce && !transition.inProgress && state.reveal >= 1 &&
-        (environmentForRoute(transition.currentRoute).nebula || environmentForRoute(transition.currentRoute).blackHole) &&
+        (environmentForRoute(transition.currentRoute).nebula || environmentForRoute(transition.currentRoute).blackHole ||
+          environmentForRoute(transition.currentRoute).constellation || environmentForRoute(transition.currentRoute).voyager) &&
         projectModule && (!projectGalaxies || !projectGalaxies.ready())) ||
       Boolean(projectGalaxies?.isAnimating?.()) ||
       Boolean(constellationLayer?.isAnimating?.()) ||
