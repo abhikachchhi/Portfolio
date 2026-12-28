@@ -1,0 +1,12 @@
+Voyager Probe (B) 3D Model
+Source: NASA 3D Resources (official GitHub repository)
+Repository URL: https://github.com/nasa/NASA-3D-Resources/tree/master/3D%20Models/Voyager%20Probe%20(B)
+Asset: Voyager Probe (B).glb (stored locally as public/media/voyager.glb)
+
+Usage Terms & Attribution:
+NASA 3D models, polygon data, and texture maps created by NASA as U.S. Federal Government
+works are generally in the public domain within the United States (17 U.S.C. § 105) and
+offered free of copyright. Note that NASA logos/insignias are separately protected and
+must not be used to imply NASA endorsement.
+
+Courtesy of NASA / NASA 3D Resources.

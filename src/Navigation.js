@@ -1,5 +1,6 @@
 import { pageRoutes, projectRoutes, routes } from './routes.js';
 import { createProjectDetail } from './ProjectDetail.js';
+import { createContactPage } from './ContactPage.js';
 import { isReturningHome, routeTransition, TRANSITION_CONFIG } from './RouteTransition.js';
 import { sampleNavigationScene } from './SceneTransition.js';
 import { installScrollNavigation } from './ScrollNavigation.js';
@@ -41,6 +42,7 @@ function menuIsOpen() {
 
 function buildRouteShell(route) {
   if (route === homeRoute) return { nodes: homeContent, title: homeTitle };
+  if (route.path === '/contact') return { nodes: [createContactPage()], title: `${route.heading} — Abhi` };
   if (route.project) return { nodes: [createProjectDetail(route.project, base)], title: `${route.heading} — Abhi` };
   const section = document.createElement('section');
   section.className = 'route-page';

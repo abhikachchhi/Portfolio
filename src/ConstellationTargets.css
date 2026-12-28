@@ -1,0 +1,153 @@
+.constellation-targets {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.constellation-target {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-primary);
+  pointer-events: none;
+}
+
+.constellation-target:focus-visible { outline: none; }
+
+.constellation-target__hit,
+.constellation-target__corners,
+.constellation-target__label {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.constellation-targets[data-focus]:not([data-focus="overview"]) .constellation-target__hit,
+.constellation-targets[data-focus]:not([data-focus="overview"]) .constellation-target__label {
+  pointer-events: none;
+  cursor: default;
+}
+
+.constellation-target__hit {
+  width: var(--constellation-hit-size);
+  height: var(--constellation-hit-size);
+  border-radius: 50%;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.constellation-target__corners.target-link {
+  width: var(--constellation-bracket-size);
+  height: var(--constellation-bracket-size);
+  --target-highlight: transparent;
+  --target-highlight-block-inset: 0px;
+  --target-highlight-inline-inset: 0px;
+  --target-corner-gap: var(--constellation-bracket-padding);
+  --target-corner-stroke: 1px;
+  --target-corner-length: 8px;
+  --target-corner-rest-scale: var(--constellation-bracket-scale, scale(1.27));
+  --target-duration: var(--constellation-hover-duration);
+  position: absolute;
+  pointer-events: none;
+  opacity: var(--constellation-bracket-opacity, 1);
+}
+
+.constellation-target__label {
+  display: inline-grid;
+  justify-items: center;
+  gap: 3px;
+  min-width: 44px;
+  min-height: 44px;
+  max-width: min(14rem, 52vw);
+  padding: 4px 8px;
+  line-height: 1.25;
+  text-align: center;
+  pointer-events: auto;
+  cursor: pointer;
+  opacity: var(--constellation-label-opacity, 1);
+}
+
+.constellation-target__org.target-link {
+  --target-brackets: transparent;
+  --target-highlight-block-inset: -2px;
+  --target-highlight-inline-inset: -5px;
+  --target-duration: var(--constellation-hover-duration);
+  font-family: var(--font-body);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.constellation-target__dates {
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-label);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.constellation-target__role {
+  color: var(--color-text-primary);
+  font-family: var(--font-body);
+  font-size: var(--font-size-label);
+  opacity: 0;
+  transform: translateY(var(--constellation-label-shift));
+  transition: opacity var(--constellation-label-duration) var(--ease-interaction),
+    transform var(--constellation-label-duration) var(--ease-interaction);
+  white-space: nowrap;
+}
+
+.constellation-target[data-active] .constellation-target__corners,
+.constellation-target[data-confirming] .constellation-target__corners,
+.constellation-target:focus-visible .constellation-target__corners {
+  --target-opacity: 1;
+  --target-corner-transform: scale(1);
+}
+
+.constellation-target[data-confirming] .constellation-target__corners {
+  --target-corner-stroke: 1.5px;
+  --target-corner-gap: calc(var(--constellation-bracket-padding) * 0.5);
+}
+
+.constellation-target[data-active] .constellation-target__org,
+.constellation-target:focus-visible .constellation-target__org {
+  --target-opacity: 1;
+  --target-text: var(--target-highlighted-text);
+}
+
+.constellation-target[data-active] .constellation-target__role,
+.constellation-target:focus-visible .constellation-target__role {
+  opacity: 0.88;
+  transform: none;
+}
+
+.constellation-target:focus-visible .constellation-target__label {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .constellation-target__role {
+    opacity: 0.84;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .constellation-targets .constellation-target {
+    --constellation-hover-duration: 0ms;
+    --constellation-label-duration: 0ms;
+  }
+}
+
+@media (forced-colors: active) {
+  .constellation-target:focus-visible .constellation-target__label { outline-color: Highlight; }
+  .constellation-target[data-active] .constellation-target__org,
+  .constellation-target:focus-visible .constellation-target__org { --target-text: CanvasText; }
+}
