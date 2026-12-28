@@ -7,7 +7,13 @@ import { BLACK_HOLE_GLSL, BLACK_HOLE_OPTIONS, createBlackHoleRays, setBlackHoleU
 import { BLACK_HOLE_VIDEO_GLSL, createBlackHoleVideo } from './BlackHoleVideo.js';
 import { routeTransition, smoothstep, TRANSITION_CONFIG } from './RouteTransition.js';
 import { environmentForRoute } from './routes.js';
+import { completeProjectArrival } from './Navigation.js';
 import { createNebulaLayer, NEBULA_COMPOSITE_GLSL, sampleNebulaTransition } from './Nebula.js';
+import {
+  advanceProjectArrival, isNebulaToProjects, isProjectsToNebula,
+  projectArrivalProgress, projectDepartureProgress, projectGalaxyScale,
+  PROJECT_FLIGHT, sampleNebulaFlyThrough
+} from './ProjectFlight.js';
 
 const GALAXY_OPTIONS = {
   // The layout uses top-left coordinates. Both shaders use this bottom-left focal point.
@@ -82,6 +88,7 @@ precision highp int;
 uniform float uTime;
 uniform vec2 uResolution;
 uniform vec2 uFocal;
+uniform vec2 uSkyPan;
 uniform vec2 uCameraRoll;
 uniform vec2 uRotation;
 uniform float uGloss;
@@ -228,7 +235,7 @@ vec2 cameraRotate(vec2 point) {
 
 vec4 galaxyColor(vec2 pixel, vec2 deflection, float holeImpact, float gasCoverage) {
   vec2 focalPx = uFocal * uResolution;
-  vec2 uv = (pixel - focalPx) / uResolution.y;
+  vec2 uv = (pixel - focalPx) / uResolution.y - uSkyPan;
   float distanceFromFocal = length(uv);
   vec2 radial = distanceFromFocal > 0.0001 ? uv / distanceFromFocal : vec2(1.0, 0.0);
   vec2 mouseNorm = cameraRotate(uMouse - vec2(0.5));
@@ -541,6 +548,10 @@ function mountGalaxy(container, {
   let projectModule;
   let projectImport;
   let projectsFailed = false;
+  let projectArrival;
+  let projectFlightSpeed = 0;
+  let projectStarStreak = 0;
+  let lastProjectWarmup = 0;
   let videoVisible = false;
   let contextLost = false;
 
@@ -574,12 +585,52 @@ function mountGalaxy(container, {
     };
   };
 
-  const renderProjectGalaxies = (environment, destination, opacity, elapsed) => {
-    if (!environment.projectGalaxies) {
+  const renderProjectGalaxies = (environment, destination, transition, elapsed, anchor, drift) => {
+    const reducedMotion = motionPreference.matches;
+    const leavingProjects = !reducedMotion && environmentForRoute(transition.sourceRoute).projectGalaxies &&
+      transition.inProgress && (transition.phase === 'departing' || transition.phase === 'travelling');
+    if (!environment.projectGalaxies && !destination.projectGalaxies && !leavingProjects) {
       projectGalaxies?.suspend();
-      projectsFailed = false;
-      if (!destination.projectGalaxies) return;
+      projectArrival = undefined;
+      if (!transition.inProgress && !reducedMotion && state.reveal >= 1 && !projectsFailed &&
+          (environment.nebula || environment.blackHole)) {
+        if (!projectModule) {
+          projectImport ??= import('./ProjectGalaxies.js').then(module => {
+            projectModule = module;
+            wake();
+          }).catch(error => {
+            console.warn('Projects galaxies could not load', error);
+          });
+        } else if (!projectGalaxies?.ready() && performance.now() - lastProjectWarmup >= 150) {
+          lastProjectWarmup = performance.now();
+          const textures = [gl.TEXTURE0, gl.TEXTURE1].map(unit => {
+            gl.activeTexture(unit);
+            return gl.getParameter(gl.TEXTURE_BINDING_2D);
+          });
+          try {
+            projectGalaxies ??= projectModule.createProjectGalaxyLayer(gl, document.querySelector('.shell'), wake, completeProjectArrival);
+            projectGalaxies.warmup({
+              width: viewportWidth,
+              height: viewportHeight,
+              headerHeight: Math.min(viewportHeight, document.querySelector('.site-header')?.offsetHeight ?? 0)
+            });
+          } catch (error) {
+            projectGalaxies?.suspend();
+            projectsFailed = true;
+            console.warn('Projects galaxies could not warm up', error);
+          } finally {
+            textures.forEach((texture, index) => {
+              gl.activeTexture(gl.TEXTURE0 + index);
+              gl.bindTexture(gl.TEXTURE_2D, texture);
+            });
+            gl.activeTexture(gl.TEXTURE0);
+          }
+        }
+      }
+      return;
     }
+    if (reducedMotion) projectArrival = undefined;
+    else if (destination.projectGalaxies) projectArrival ??= 0;
     if (!projectModule) {
       projectImport ??= import('./ProjectGalaxies.js').then(module => {
         projectModule = module;
@@ -589,7 +640,24 @@ function mountGalaxy(container, {
       });
       return;
     }
-    if (!environment.projectGalaxies || opacity <= 0 || projectsFailed) return;
+    if (projectsFailed) return;
+    let reveal;
+    let scale;
+    if (leavingProjects) {
+      projectArrival = undefined;
+      const departure = projectDepartureProgress(transition);
+      reveal = smoothstep(clamp(departure * 2, 0, 1)) * transition.controls.sceneVisibility;
+      scale = projectGalaxyScale(departure);
+    } else {
+      const arriving = projectArrival !== undefined && (destination.projectGalaxies || !transition.inProgress);
+      if (arriving && projectGalaxies?.ready()) {
+        projectArrival = advanceProjectArrival(projectArrival, projectArrivalProgress(transition), elapsed);
+      }
+      const opacity = transition.controls.foregroundOpacity;
+      const arrivalOpacity = projectArrival === undefined ? 1 : smoothstep(clamp(projectArrival * 2, 0, 1));
+      reveal = arrivalOpacity * (arriving ? transition.controls.sceneVisibility : opacity);
+      scale = projectGalaxyScale(projectArrival ?? 1);
+    }
 
     // Three.js renders into the shared context. Keep the raw renderer's video and ray-table bindings.
     const textures = [gl.TEXTURE0, gl.TEXTURE1].map(unit => {
@@ -597,11 +665,16 @@ function mountGalaxy(container, {
       return gl.getParameter(gl.TEXTURE_BINDING_2D);
     });
     try {
-      projectGalaxies ??= projectModule.createProjectGalaxyLayer(gl, document.querySelector('.shell'), wake);
+      projectGalaxies ??= projectModule.createProjectGalaxyLayer(gl, document.querySelector('.shell'), wake, completeProjectArrival);
       projectGalaxies.render({
         width: viewportWidth, height: viewportHeight,
         headerHeight: Math.min(viewportHeight, document.querySelector('.site-header')?.offsetHeight ?? 0),
-        elapsed, opacity, reducedMotion: motionPreference.matches,
+        elapsed, opacity: reveal, reducedMotion, scale, anchor,
+        detailId: environment.projectId,
+        showTargets: environment.projectGalaxies && !environment.projectId && !transition.inProgress &&
+          (projectArrival === undefined || projectArrival === 1),
+        allowWarmup: transition.phase !== 'departing',
+        drift,
         mouseX: pointer.x * 2 - 1, mouseY: pointer.y * 2 - 1
       });
     } catch (error) {
@@ -626,14 +699,15 @@ function mountGalaxy(container, {
       videoVisible = showHole;
       syncVideoPlayback();
     }
-    sizeCanvas(pixelRatio);
+    const renderRatio = environment.projectGalaxies ? Math.min(settings.dpr || window.devicePixelRatio || 1, 2) : pixelRatio;
+    sizeCanvas(renderRatio);
     const s = settings;
     s.palette.forEach((value, index) => colors.set(parse(value, [1, 1, 1]), index * 3));
     const mode = s.lightMode ? (s.transparent ? 3 : 2) : s.transparent ? 1 : 0;
     const background = parse(s.backgroundColor, s.lightMode ? [1, 1, 1] : [0, 0, 0]);
     const palette = s.palette.length > 0;
     const repel = s.autoCenterRepulsion > 0 || (s.mouseRepulsion && s.repulsionStrength > 0 && state.active > 0);
-    const shaderBoost = warpBoost(state, controls);
+    const shaderBoost = Math.max(warpBoost(state, controls), projectStarStreak);
     const warp = shaderBoost > 0;
     const base = variant(palette, false, false, true);
     if (!base) return;
@@ -642,12 +716,17 @@ function mountGalaxy(container, {
     const view = cameraView(controls);
     const destination = environmentForRoute(transition.destinationRoute);
     const enteringNebula = destination.nebula === true;
+    const flyingThroughNebula = !motionPreference.matches && isNebulaToProjects(transition.sourceRoute, transition.destinationRoute) &&
+      (transition.phase === 'departing' || transition.phase === 'travelling');
+    const reversingThroughNebula = !motionPreference.matches && isProjectsToNebula(transition.sourceRoute, transition.destinationRoute) &&
+      transition.inProgress;
     const retreatingFromNebula = destination.blackHole && environmentForRoute(transition.sourceRoute).nebula &&
       (transition.phase === 'departing' || transition.phase === 'travelling');
-    const nebulaMotion = sampleNebulaTransition(transition,
-      enteringNebula ? 1 : retreatingFromNebula ? -1 : 0, motionPreference.matches);
+    const nebulaMotion = flyingThroughNebula ? sampleNebulaFlyThrough(transition)
+      : reversingThroughNebula ? sampleNebulaFlyThrough(transition, true)
+      : sampleNebulaTransition(transition, enteringNebula ? 1 : retreatingFromNebula ? -1 : 0, motionPreference.matches);
     let nebulaView;
-    if (!environment.nebula && !enteringNebula && !retreatingFromNebula) {
+    if (!environment.nebula && !enteringNebula && !retreatingFromNebula && !flyingThroughNebula && !reversingThroughNebula) {
       nebulaLayer?.dispose();
       nebulaLayer = undefined;
       nebulaFailed = false;
@@ -667,7 +746,8 @@ function mountGalaxy(container, {
             mouseY: pointer.y * 2 - 1,
             reducedMotion: motionPreference.matches,
             anchor: view.focal,
-            scale: nebulaMotion.scale
+            scale: nebulaMotion.scale,
+            cameraOffset: nebulaMotion.cameraOffset
           });
         }
       } catch (error) {
@@ -682,12 +762,33 @@ function mountGalaxy(container, {
     gl.bindVertexArray(vao);
     gl.uniform1f(u.uTime, state.time);
     gl.uniform2f(u.uResolution, canvas.width, canvas.height);
-    const { focal: [focalX, focalY] } = view;
+    let { focal: [focalX, focalY] } = view;
     let { roll } = view;
+    let skyPanX = 0;
+    let skyPanY = 0;
+    const headerHeight = Math.min(viewportHeight, document.querySelector('.site-header')?.offsetHeight ?? 0);
+    if (environment.projectGalaxies && !transition.inProgress && projectGalaxies?.stepAlignment) {
+      const { starfieldSync } = projectGalaxies.stepAlignment({
+        width: viewportWidth, height: viewportHeight, headerHeight, elapsed,
+        reducedMotion: motionPreference.matches,
+        detailId: environment.projectId
+      });
+      if (starfieldSync.focalTarget && starfieldSync.focalBlend > 0) {
+        focalX += (starfieldSync.focalTarget[0] - focalX) * starfieldSync.focalBlend;
+        focalY += (starfieldSync.focalTarget[1] - focalY) * starfieldSync.focalBlend;
+      }
+      [skyPanX, skyPanY] = starfieldSync.skyPan;
+      projectFlightSpeed = starfieldSync.flightSpeed ?? 0;
+      projectStarStreak = starfieldSync.starStreak ?? 0;
+    } else {
+      projectFlightSpeed = 0;
+      projectStarStreak = 0;
+    }
     if (nebulaView) {
       roll += (nebulaView.roll - roll) * nebulaMotion.opacity;
     }
     gl.uniform2f(u.uFocal, focalX, focalY);
+    gl.uniform2f(u.uSkyPan, skyPanX, skyPanY);
     gl.uniform2f(u.uCameraRoll, Math.cos(roll), Math.sin(roll));
     gl.uniform2f(u.uRotation, s.rotation[0], s.rotation[1]);
     gl.uniform1f(u.uGloss, state.gloss);
@@ -737,7 +838,7 @@ function mountGalaxy(container, {
     gl.uniform1i(u.uHoleVideo, 1);
     videoBackground?.setUniforms(u);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    renderProjectGalaxies(environment, destination, controls.foregroundOpacity, elapsed);
+    renderProjectGalaxies(environment, destination, transition, elapsed, [focalX, focalY], view.drift);
   };
 
   const frame = now => {
@@ -771,7 +872,7 @@ function mountGalaxy(container, {
     state.diskTime += elapsed * motion;
     const flightDt = transition.inProgress ? elapsed : dt;
     state.gloss += flightDt * flight * motion;
-    state.depth += flightDt * flight * s.speed * motion * (1 + boost * 14);
+    state.depth += flightDt * flight * s.speed * motion * (1 + boost * 14 + projectFlightSpeed * 12);
     state.angle += dt * s.rotationSpeed * motion * cruise;
     state.boost *= Math.exp(-dt * 1.3);
     if (state.boost < 0.001) {
@@ -792,7 +893,12 @@ function mountGalaxy(container, {
 
     render(transition, elapsed);
     const busy = motion > 0 || state.boost > 0 || state.active !== target || state.reveal < 1 ||
-      transition.inProgress;
+      transition.inProgress || (!projectsFailed && environmentForRoute(transition.currentRoute).projectGalaxies &&
+        projectGalaxies && !projectGalaxies.ready()) ||
+      (!projectsFailed && !reduce && !transition.inProgress && state.reveal >= 1 &&
+        (environmentForRoute(transition.currentRoute).nebula || environmentForRoute(transition.currentRoute).blackHole) &&
+        projectModule && (!projectGalaxies || !projectGalaxies.ready())) ||
+      Boolean(projectGalaxies?.isAnimating?.());
     if (busy) wake();
     else last = 0;
   };

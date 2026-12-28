@@ -18,13 +18,13 @@ function canScrollWithin(target, direction) {
 
 const usesNativeGesture = target => target.closest?.('input, textarea, select, [contenteditable], [data-native-scroll]');
 
-export function installScrollNavigation({ isBlocked, step }) {
+export function installScrollNavigation({ isEnabled = () => true, isBlocked, step }) {
   let lastWheel = -Infinity;
   let wheelDistance = 0;
   let swipe;
 
   window.addEventListener('wheel', event => {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey ||
+    if (!isEnabled() || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey ||
         Math.abs(event.deltaY) <= Math.abs(event.deltaX) || usesNativeGesture(event.target)) return;
 
     if (event.timeStamp - lastWheel > WHEEL_PAUSE) {
@@ -54,7 +54,7 @@ export function installScrollNavigation({ isBlocked, step }) {
 
   window.addEventListener('touchstart', event => {
     swipe = undefined;
-    if (event.touches.length !== 1 || isBlocked() || usesNativeGesture(event.target)) return;
+    if (!isEnabled() || event.touches.length !== 1 || isBlocked() || usesNativeGesture(event.target)) return;
     const [touch] = event.touches;
     swipe = {
       x: touch.clientX,
@@ -65,7 +65,7 @@ export function installScrollNavigation({ isBlocked, step }) {
   }, { passive: true });
 
   window.addEventListener('touchmove', event => {
-    if (!swipe || event.touches.length !== 1 || !event.cancelable) return;
+    if (!isEnabled() || !swipe || event.touches.length !== 1 || !event.cancelable) return;
     const [touch] = event.touches;
     const y = swipe.y - touch.clientY;
     const x = swipe.x - touch.clientX;
@@ -78,7 +78,7 @@ export function installScrollNavigation({ isBlocked, step }) {
   window.addEventListener('touchend', event => {
     const start = swipe;
     swipe = undefined;
-    if (!start || event.defaultPrevented || event.touches.length || isBlocked()) return;
+    if (!isEnabled() || !start || event.defaultPrevented || event.touches.length || isBlocked()) return;
     const [touch] = event.changedTouches;
     const y = start.y - touch.clientY;
     const x = start.x - touch.clientX;

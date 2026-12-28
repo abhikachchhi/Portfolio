@@ -378,7 +378,7 @@ function initialize(gl, resource, release, dispose) {
   let t;
   let starView;
 
-  function draw({ width, height, dpr, elapsed, mouseX, mouseY, reducedMotion, anchor, scale = 1 }) {
+  function draw({ width, height, dpr, elapsed, mouseX, mouseY, reducedMotion, anchor, scale = 1, cameraOffset = 0 }) {
     const currentDpr = Math.min(dpr, NEBULA_CONFIG.rendering.maxDpr, maxTextureSize / Math.max(width, height));
     const w = Math.max(1, Math.floor(width * currentDpr));
     const h = Math.max(1, Math.floor(height * currentDpr));
@@ -406,7 +406,7 @@ function initialize(gl, resource, release, dispose) {
 
     // 3. Spaceship hovering perspective camera
     const hover = NEBULA_CONFIG.camera.hoverIntensity;
-    const travelZ = -(NEBULA_CONFIG.camera.startProgress * NEBULA_CONFIG.camera.journeyLength + state.cruiseOffset);
+    const travelZ = cameraOffset - (NEBULA_CONFIG.camera.startProgress * NEBULA_CONFIG.camera.journeyLength + state.cruiseOffset);
     const pathX = Math.sin(travelZ * 0.042) * 0.75;
     const pathY = Math.cos(travelZ * 0.036) * 0.42;
 

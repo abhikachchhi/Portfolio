@@ -58,7 +58,8 @@ export const STAR_VERTEX_SHADER = /* glsl */ `
     float dist = max(-mvPosition.z, 1.0);
 
     float sizePx = aSize * uPixelRatio * uSizeScale * (290.0 / dist);
-    vSubpixel = clamp(sizePx / 0.9, 0.35, 1.0);
+    float nearFade = smoothstep(0.25, 1.8, -mvPosition.z);
+    vSubpixel = clamp(sizePx / 0.9, 0.35, 1.0) * nearFade;
     gl_PointSize = clamp(sizePx, 0.9, 28.0);
     gl_Position = projectionMatrix * mvPosition;
   }
@@ -113,12 +114,12 @@ export const NEBULA_VERTEX_SHADER = /* glsl */ `
 
   void main() {
     vColor = aColor;
-    vAlpha = aAlpha;
     vRotation = aRotation;
     vSeed = aSeed;
 
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
     float dist = max(-mvPosition.z, 1.0);
+    vAlpha = aAlpha * smoothstep(0.8, 3.6, -mvPosition.z);
 
     float sizePx = aSize * uPixelRatio * uSizeScale * (320.0 / dist);
     gl_PointSize = clamp(sizePx, 2.0, 320.0);
@@ -173,12 +174,12 @@ export const DUST_VERTEX_SHADER = /* glsl */ `
 
   void main() {
     vColor = aColor;
-    vAlpha = aAlpha;
     vRotation = aRotation;
     vSeed = aSeed;
 
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
     float dist = max(-mvPosition.z, 1.0);
+    vAlpha = aAlpha * smoothstep(0.8, 3.6, -mvPosition.z);
 
     float sizePx = aSize * uPixelRatio * uSizeScale * (320.0 / dist);
     gl_PointSize = clamp(sizePx, 2.0, 260.0);

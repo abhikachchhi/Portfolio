@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite';
-import { routes } from './src/routes.js';
+import { pageRoutes } from './src/routes.js';
 
 export default defineConfig({
   plugins: [{
@@ -9,7 +9,7 @@ export default defineConfig({
       order: 'post',
       handler(_options, bundle) {
         const shell = bundle['index.html'];
-        for (const route of routes) {
+        for (const route of pageRoutes) {
           if (route.path === '/') continue;
           this.emitFile({
             type: 'asset',

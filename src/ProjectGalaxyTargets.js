@@ -64,13 +64,17 @@ export function projectTargetGeometry(sources, camera, frame) {
   };
 }
 
-export function createProjectGalaxyTargets(host, projects, onChange) {
+export function createProjectGalaxyTargets(host, projects, onChange, onSelect, onReturn) {
   const document = host.ownerDocument;
+  const window = document.defaultView;
   const layer = document.createElement('div');
   layer.className = 'project-targets';
+  layer.dataset.alignment = 'overview';
   layer.style.setProperty('--project-target-duration', `${PROJECT_TARGETING.durationMs}ms`);
   layer.style.setProperty('--project-bracket-padding', `${PROJECT_TARGETING.bracketPaddingPx}px`);
   layer.style.setProperty('--project-metadata-shift', `${PROJECT_TARGETING.metadataShiftPx}px`);
+  layer.style.setProperty('--project-label-opacity', '1');
+  layer.style.setProperty('--project-bracket-opacity', '1');
   const listeners = new AbortController();
   const events = { signal: listeners.signal };
   const targets = new Map();
@@ -78,6 +82,9 @@ export function createProjectGalaxyTargets(host, projects, onChange) {
   let focused;
   let selected;
   let active;
+  let interactionLocked = false;
+  let canReturn = false;
+  let lastSelectedId = null;
 
   function updateSelection() {
     const next = focused ?? hovered ?? selected;
@@ -116,25 +123,30 @@ export function createProjectGalaxyTargets(host, projects, onChange) {
     const stack = document.createElement('span');
     stack.id = `project-stack-${project.id}`;
     stack.className = 'project-target__stack';
-    stack.textContent = project.technologies.join(' · ');
+    stack.textContent = (project.technologies ?? []).join(' · ');
     title.append(name, arrow);
-    label.append(title, stack);
+    label.append(title);
+    if (stack.textContent) {
+      label.append(stack);
+      button.setAttribute('aria-describedby', stack.id);
+    }
     button.append(hit, corners, label);
     button.setAttribute('aria-labelledby', name.id);
-    button.setAttribute('aria-describedby', stack.id);
     button.hidden = true;
     layer.append(button);
     targets.set(project.id, { button, hit, label, corners });
     button.addEventListener('pointerenter', event => {
-      if (event.pointerType === 'touch') return;
+      if (interactionLocked || event.pointerType === 'touch') return;
       hovered = project.id;
       updateSelection();
     }, events);
     button.addEventListener('pointerleave', () => {
+      if (interactionLocked) return;
       if (hovered === project.id) hovered = undefined;
       updateSelection();
     }, events);
     button.addEventListener('focus', () => {
+      if (interactionLocked) return;
       if (button.matches(':focus-visible')) focused = project.id;
       updateSelection();
     }, events);
@@ -143,20 +155,61 @@ export function createProjectGalaxyTargets(host, projects, onChange) {
       updateSelection();
     }, events);
     button.addEventListener('click', () => {
-      selected = selected === project.id ? undefined : project.id;
+      if (interactionLocked) return;
+      selected = project.id;
+      lastSelectedId = project.id;
       updateSelection();
+      onSelect?.(project.id);
     }, events);
   }
-  layer.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || !selected) return;
-    selected = undefined;
-    updateSelection();
+
+  window?.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !canReturn) return;
+    event.preventDefault();
+    onReturn?.();
   }, events);
+
   host.insertBefore(layer, host.querySelector(':scope > .site-footer'));
   updateSelection();
 
   return {
     active: () => active,
+    syncAlignment(snapshot) {
+      const wasLocked = interactionLocked;
+      interactionLocked = snapshot.interactionLocked;
+      canReturn = snapshot.phase === 'flight';
+      layer.dataset.alignment = snapshot.phase;
+      layer.style.setProperty('--project-label-opacity', snapshot.labelOpacity.toFixed(4));
+      layer.style.setProperty('--project-bracket-opacity', snapshot.bracketOpacity.toFixed(4));
+
+      if (snapshot.interactionLocked) {
+        hovered = undefined;
+        focused = undefined;
+        selected = snapshot.selectedId;
+        if (snapshot.selectedId) lastSelectedId = snapshot.selectedId;
+        for (const [id, { button }] of targets) {
+          button.tabIndex = -1;
+          button.toggleAttribute('data-confirming', snapshot.confirming && id === snapshot.selectedId);
+          button.toggleAttribute('data-locked-target', id === snapshot.selectedId);
+        }
+        updateSelection();
+      } else {
+        for (const [, { button }] of targets) {
+          button.removeAttribute('tabindex');
+          button.removeAttribute('data-confirming');
+          button.removeAttribute('data-locked-target');
+        }
+        if (wasLocked) {
+          const restoreFocus = (document.activeElement === document.body || document.activeElement?.id === 'page-content') && lastSelectedId;
+          selected = undefined;
+          updateSelection();
+          if (restoreFocus) {
+            targets.get(lastSelectedId)?.button.focus({ preventScroll: true });
+          }
+        }
+      }
+
+    },
     position(id, bounds, viewportWidth, viewportHeight) {
       const { button, hit, label, corners } = targets.get(id);
       button.hidden = !bounds;

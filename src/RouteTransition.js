@@ -62,6 +62,7 @@ const idleState = currentRoute => Object.freeze({
   phaseProgress: 0,
   phaseElapsed: 0,
   phaseDuration: 0,
+  travelDuration: 0,
   easedPhaseProgress: 0,
   overallProgress: 0,
   warpIntensity: 0,
@@ -145,7 +146,9 @@ export function createTransitionController(initialRoute = null, durations = TRAN
   function advance(now) {
     const task = pending;
     if (!task || !Number.isFinite(now)) return state;
-    task.elapsed = Math.max(task.elapsed, now - task.startedAt);
+    const frameDelta = Math.min(50, Math.max(0, now - (task.lastNow ?? now)));
+    task.lastNow = now;
+    task.elapsed += frameDelta;
     const { steps, totalDuration } = task.timeline;
     // Hold the route handoff while loading. The galaxy continues at peak warp while the route is pending.
     if (!task.preview && !task.committed && task.elapsed >= task.commitAt) {
@@ -181,6 +184,7 @@ export function createTransitionController(initialRoute = null, durations = TRAN
       phaseProgress,
       phaseElapsed: elapsed - start,
       phaseDuration: duration,
+      travelDuration: task.travelDuration ?? configuredDurations.travelling,
       easedPhaseProgress: eased,
       overallProgress: progressStart + (1 - progressStart) * elapsed / totalDuration,
       warpIntensity,
@@ -195,9 +199,10 @@ export function createTransitionController(initialRoute = null, durations = TRAN
   function begin(task, now) {
     pending = task;
     task.startedAt = now;
+    task.lastNow = now;
     task.elapsed = 0;
     // Restore or complete even if frames stop, for example after losing WebGL.
-    task.deadline = setTimeout(finish, task.timeline.totalDuration + (task.preview ? 0 : navigation.maxLoadWait) + 100);
+    task.deadline = setTimeout(finish, task.timeline.totalDuration + (task.preview ? 0 : navigation.maxLoadWait) + 1500);
     advance(now);
     if (pending === task) {
       try {
@@ -212,6 +217,7 @@ export function createTransitionController(initialRoute = null, durations = TRAN
   function navigate(destinationRoute, commit, {
     animate = false,
     routeDistance = 1,
+    departureDuration,
     prepare = () => undefined,
     fallback = () => undefined,
     sample,
@@ -229,11 +235,13 @@ export function createTransitionController(initialRoute = null, durations = TRAN
     const sequence = isReturningHome(state.currentRoute, destinationRoute)
       ? homeReturnSequence(configuredDurations, travelling)
       : flightSequence(configuredDurations, state.currentRoute === '/', travelling);
+    if (Number.isFinite(departureDuration) && departureDuration >= 0) sequence.departing = departureDuration;
     const timeline = createTimeline(sequence);
     const travel = timeline.steps.find(step => step.phase === 'travelling');
     const commitAt = travel.start + travel.duration * navigation.commitProgress;
     const task = {
       sourceRoute: state.currentRoute,
+      travelDuration: travelling,
       destinationRoute, commit, fallback, onError, onChange, sample, timeline, commitAt, delay: 0,
       load: new AbortController()
     };

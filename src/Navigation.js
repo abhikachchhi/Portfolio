@@ -1,7 +1,9 @@
-import { routes } from './routes.js';
+import { pageRoutes, projectRoutes, routes } from './routes.js';
+import { createProjectDetail } from './ProjectDetail.js';
 import { isReturningHome, routeTransition, TRANSITION_CONFIG } from './RouteTransition.js';
 import { sampleNavigationScene } from './SceneTransition.js';
 import { installScrollNavigation } from './ScrollNavigation.js';
+import { isNebulaToProjects, isProjectsToNebula, PROJECT_FLIGHT } from './ProjectFlight.js';
 
 const shell = document.querySelector('.shell');
 const header = document.querySelector('.site-header');
@@ -14,8 +16,9 @@ const homeTitle = document.title;
 const mobile = window.matchMedia('(max-width: 760px)');
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const base = new URL(wordmark.href);
-const routesByPath = new Map(routes.map(route => [route.path, route]));
+const routesByPath = new Map(pageRoutes.map(route => [route.path, route]));
 const homeRoute = routesByPath.get('/');
+const projectsRoute = routesByPath.get('/projects');
 const navLinks = Array.from(navigation.querySelectorAll('[data-route]'));
 let currentRoute;
 let presentation;
@@ -38,6 +41,7 @@ function menuIsOpen() {
 
 function buildRouteShell(route) {
   if (route === homeRoute) return { nodes: homeContent, title: homeTitle };
+  if (route.project) return { nodes: [createProjectDetail(route.project, base)], title: `${route.heading} — Abhi` };
   const section = document.createElement('section');
   section.className = 'route-page';
   const heading = document.createElement('h1');
@@ -50,6 +54,9 @@ function buildRouteShell(route) {
 function renderRoute(route, prepared) {
   if (route === currentRoute) return false;
   prepared ??= buildRouteShell(route);
+  for (const video of page.querySelectorAll('video')) {
+    if (!video.paused) video.pause();
+  }
   page.replaceChildren(...prepared.nodes);
   document.title = prepared.title;
   currentRoute = route;
@@ -65,6 +72,27 @@ function renderRoute(route, prepared) {
     }
   }
   return true;
+}
+
+function openProjectPage(route, url) {
+  if (url.href !== window.location.href) window.history.pushState(null, '', url);
+  routeTransition.cancel(route.path);
+  renderRoute(route);
+  window.scrollTo(0, 0);
+  page.focus({ preventScroll: true });
+  setMenu(false);
+  routeTransition.refreshRenderer();
+}
+
+export function completeProjectArrival(id) {
+  const route = projectRoutes.find(item => item.project.id === id);
+  if (!route) return;
+  // Commit after the current arrival frame has finished drawing.
+  queueMicrotask(() => {
+    if (currentRoute === projectsRoute && !routeTransition.getState().inProgress) {
+      openProjectPage(route, new URL(route.path.slice(1), base));
+    }
+  });
 }
 
 function showNavigationFrame(state) {
@@ -107,10 +135,15 @@ export function navigateWithTransition(destination) {
   const url = new URL(destination, base);
   const route = resolveRoute(url);
   if (!route) return false;
+  if (currentRoute?.project && route === projectsRoute && !routeTransition.getState().inProgress) {
+    openProjectPage(route, url);
+    return true;
+  }
 
   const fromHome = currentRoute === homeRoute;
   const returningHome = isReturningHome(currentRoute?.path, route.path);
-  const routeDelta = routes.indexOf(route) - routes.indexOf(currentRoute);
+  const order = item => routes.indexOf(item?.navPath ? routesByPath.get(item.navPath) : item);
+  const routeDelta = order(route) - order(currentRoute);
   const accepted = routeTransition.navigate(route.path, prepared => {
     if (url.href !== window.location.href) window.history.pushState(null, '', url);
     const restoreFocus = menuIsOpen();
@@ -124,6 +157,11 @@ export function navigateWithTransition(destination) {
   }, {
     animate: TRANSITION_CONFIG.enabled && !reducedMotion.matches && !document.hidden && routeTransition.hasRenderer(),
     routeDistance: Math.abs(routeDelta),
+    departureDuration: isNebulaToProjects(currentRoute?.path, route.path)
+      ? PROJECT_FLIGHT.nebulaDepartureMs
+      : isProjectsToNebula(currentRoute?.path, route.path)
+        ? PROJECT_FLIGHT.galaxyDepartureMs
+        : undefined,
     prepare: signal => route.load ? route.load({ signal }) : buildRouteShell(route),
     fallback: () => buildRouteShell(route),
     sample: (phase, eased, progress, duration) =>
@@ -178,6 +216,11 @@ document.addEventListener('keydown', event => {
     routeTransition.finish();
     return;
   }
+  if (currentRoute?.project && !menuIsOpen()) {
+    event.preventDefault();
+    navigateWithTransition('projects');
+    return;
+  }
   if (!menuIsOpen()) return;
   toggle.focus();
   setMenu(false);
@@ -202,6 +245,7 @@ else renderRoute(initialRoute);
 routeTransition.cancel(initialRoute.path);
 
 installScrollNavigation({
+  isEnabled: () => !currentRoute?.project,
   isBlocked: () => menuIsOpen() || routeTransition.getState().inProgress,
   step(direction) {
     const neighbor = routes[routes.indexOf(currentRoute) + direction];
