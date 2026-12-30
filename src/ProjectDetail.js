@@ -46,7 +46,7 @@ function section(title) {
 
 export function createProjectDetail(project, base) {
   const article = element('article', 'route-page project-detail');
-  const back = element('a', 'text-link project-detail__back', '← Back to Projects');
+  const back = element('a', 'text-link project-detail__back', 'Back to Projects');
   back.href = new URL('projects', base);
   back.dataset.route = '';
   article.append(back);

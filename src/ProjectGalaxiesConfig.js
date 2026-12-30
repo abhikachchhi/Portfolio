@@ -102,8 +102,8 @@ export const PROJECT_GALAXIES = [
     bloom: { strength: 0.46, radius: 0.64, threshold: 0.66 },
     exposure: 1.18,
     frameAspect: 1.5,
-    desktop: { position: [0.69, 0.75], scale: 0.32, maxWidth: 0.30, maxHeight: 0.31 },
-    portrait: { position: [0.46, 0.82], scale: 0.36, maxWidth: 0.58, maxHeight: 0.18 },
+    desktop: { position: [0.69, 0.69], scale: 0.36, maxWidth: 0.33, maxHeight: 0.35 },
+    portrait: { position: [0.46, 0.79], scale: 0.40, maxWidth: 0.62, maxHeight: 0.20 },
     depth: 0, orientation: [0, 0, 0], rotation: 1, opacity: 1, animationSpeed: 1
   }
 ];

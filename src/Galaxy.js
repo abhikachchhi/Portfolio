@@ -50,7 +50,7 @@ const CAMERA_DRIFT_OPTIONS = {
   horizontalPeriod: 3, // Seconds
   verticalPeriod: 4,
   rollPeriod: 5,
-  warpDriftSpeedMultiplier: 8.5,
+  warpDriftSpeedMultiplier: 4.5,
   warpDriftAmplitudeMultiplier: 4.0, // Increase up to 1.15 for a wider drift during warp
   warpDriftResponse: 0.18 // Seconds, exponential smoothing time constant
 };

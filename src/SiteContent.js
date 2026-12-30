@@ -48,61 +48,24 @@ export const SITE_CONTENT = Object.freeze({
   }),
 
   about: Object.freeze({
-    heading: 'About',
-    introduction: Object.freeze([
-      "I'm Abhishek Kachchhi, a developer and cybersecurity enthusiast based in Winnipeg, Canada, approaching graduation from the University of Winnipeg.",
-      "I've always been curious about how things work, from the systems behind everyday technology to the details that make digital experiences intuitive and secure. I enjoy building things, solving problems, and learning through experimentation.",
-      'My interests lie equally in software development and cybersecurity. I believe building software and understanding how to protect it go hand in hand.'
-    ]),
-
-    technicalInterests: Object.freeze({
-      label: 'Technical Interests',
-      items: Object.freeze([
-        Object.freeze({
-          title: 'Software Development',
-          description: 'Building functional, intuitive web applications and reliable backend systems.'
-        }),
-        Object.freeze({
-          title: 'Cybersecurity',
-          description: 'Exploring application security, threat modelling, and secure system design.'
-        }),
-        Object.freeze({
-          title: 'Networking & Infrastructure',
-          description: 'Understanding how systems communicate, connect, and operate together.'
-        }),
-        Object.freeze({
-          title: 'Creative Development',
-          description: 'Experimenting with interactive graphics, WebGL, and immersive digital experiences.'
-        })
-      ])
-    }),
-
+    heading: 'About me.',
+    introduction: "I'm Abhishek Kachchhi, an aspiring software developer and cybersecurity enthusiast based in Winnipeg, Canada. I enjoy understanding how things work, building solutions, and exploring how technology can be made more secure.",
     education: Object.freeze({
       label: 'Education',
-      institution: 'The University of Winnipeg',
-      status: 'Graduating soon',
-      location: 'Winnipeg, Canada',
-      // Optional fields — leave empty until confirmed so no placeholders render.
-      degree: '',
-      major: '',
-      capstone: Object.freeze({
-        name: 'Orion',
-        summary: 'Senior systems development capstone project.',
-        // Matches an entry in ProjectCatalog.js if available, or set `route` directly (e.g. '/projects/orion').
-        projectId: 'orion',
-        route: ''
-      })
+      institution: 'University of Winnipeg',
+      status: 'Graduating soon'
     }),
-
+    technicalInterests: Object.freeze({
+      label: 'Technical interests',
+      items: Object.freeze(['Software Development', 'Cybersecurity', 'Networking', 'Creative Development'])
+    }),
     personalInterests: Object.freeze({
-      heading: 'Beyond the screen',
-      paragraphs: Object.freeze([
-        "Away from my screen, I enjoy photography and music. I'm drawn to photography because it offers a different way of observing the world and noticing details that are often overlooked.",
-        "I've also started exploring the world of guitar. I'm still at the beginning of that journey, but I enjoy the idea of learning something creative outside technology.",
-        "Whether it's writing code, capturing a photograph, or learning a new skill, curiosity is what keeps me moving forward."
-      ]),
-      // Optional photography entries: { src: '/media/photo.jpg', alt: 'Description', caption: 'Optional caption' }
-      photos: Object.freeze([])
+      label: 'Beyond technology',
+      items: Object.freeze([
+        { title: 'Photography', icon: 'camera' },
+        { title: 'Music', icon: 'music' },
+        { title: 'Learning Guitar', icon: 'guitar' }
+      ])
     })
   })
 });

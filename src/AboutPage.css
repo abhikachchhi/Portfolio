@@ -1,151 +1,91 @@
-.about-page {
-  padding-block: clamp(var(--space-64), 9svh, var(--space-96)) clamp(var(--space-64), 10svh, var(--space-96));
-}
-
-.about-column {
+#page-content:has(> .about-page) {
   display: grid;
-  gap: clamp(var(--space-48), 7svh, var(--space-64));
-  max-inline-size: 42rem;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: safe center;
 }
 
-.about-intro {
+#page-content > .about-page {
   display: grid;
-  gap: var(--space-24);
+  gap: clamp(var(--space-16), 3svh, var(--space-32));
+  inline-size: min(100%, 31rem);
+  min-inline-size: 0;
+  padding-block: clamp(var(--space-16), 4svh, var(--space-48));
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 16px rgb(0 0 0 / 80%);
 }
 
-.about-heading {
-  color: var(--color-text-primary);
-  text-shadow: 0 2px 24px rgba(0, 0, 0, 0.72);
+.about-page .page-heading {
+  font-size: clamp(2rem, min(5vw, 8svh), 3.5rem);
 }
 
-.about-prose {
-  display: grid;
-  gap: var(--space-16);
-  max-inline-size: 62ch;
-}
+.about-bio,
+.about-detail p { margin: 0; }
 
-.about-prose p {
-  margin: 0;
-  color: rgba(245, 242, 255, 0.84);
-  line-height: 1.72;
+.about-bio {
+  max-inline-size: 53ch;
+  line-height: var(--line-height-body);
   text-wrap: pretty;
-  text-shadow: 0 1px 16px rgba(0, 0, 0, 0.82);
 }
 
-.about-section {
-  display: grid;
-  gap: var(--space-24);
-  padding-block-start: var(--space-32);
-  border-top: var(--border-width) solid rgba(202, 187, 250, 0.16);
-}
-
-.about-label {
-  margin: 0;
-  color: var(--color-accent);
-  text-transform: uppercase;
-  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.78);
-}
-
-.about-interests {
+.about-details {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-24) var(--space-32);
-  margin: 0;
+  gap: clamp(var(--space-16), 3svh, var(--space-24)) var(--space-24);
 }
 
-.about-interest {
-  display: grid;
-  align-content: start;
-  gap: var(--space-8);
-  padding-block-start: var(--space-16);
-  border-top: var(--border-width) solid var(--color-border);
-}
-
-.about-interest__title {
-  margin: 0;
-  color: var(--color-text-primary);
-  font-family: var(--font-display);
-  font-size: var(--font-size-body);
-  font-weight: var(--font-weight-medium);
-  letter-spacing: -0.01em;
-  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.8);
-}
-
-.about-interest__desc {
-  margin: 0;
+.about-detail {
   font-size: var(--font-size-small);
-  line-height: 1.62;
-  text-wrap: pretty;
-  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.84);
+  line-height: 1.5;
 }
 
-.about-education {
+.about-detail:last-child { grid-column: 1 / -1; }
+
+.about-label {
+  margin: 0 0 var(--space-8);
+  color: var(--color-accent);
+  text-transform: uppercase;
+}
+
+.about-list {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.about-list--technical {
   display: grid;
+  gap: var(--space-4);
+}
+.about-list--personal { gap: var(--space-8) var(--space-24); }
+
+.about-list--personal li {
+  display: inline-flex;
+  align-items: center;
   gap: var(--space-8);
 }
 
-.about-education__school {
-  color: var(--color-text-primary);
-  text-shadow: 0 1px 16px rgba(0, 0, 0, 0.78);
-}
-
-.about-education__meta {
-  margin: 0;
-  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.84);
-}
-
-.about-education__capstone {
-  margin: var(--space-8) 0 0;
-  max-inline-size: 60ch;
-  font-size: var(--font-size-small);
-  line-height: 1.65;
-  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.84);
-}
-
-.about-capstone-name,
-.about-capstone-link {
-  color: var(--color-text-primary);
-  font-weight: var(--font-weight-medium);
-}
-
-.about-capstone-link {
-  text-decoration-color: rgba(202, 187, 250, 0.45);
-}
-
-.about-personal__heading {
-  color: var(--color-text-primary);
-  text-shadow: 0 2px 20px rgba(0, 0, 0, 0.75);
-}
-
-.about-photos {
+.about-interest-icon {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: var(--space-16);
-  margin-block-start: var(--space-8);
+  flex: none;
+  color: var(--color-text-secondary);
 }
 
-.about-photo {
-  display: grid;
-  gap: var(--space-8);
-  margin: 0;
+.about-interest-icon svg {
+  inline-size: 1em;
+  block-size: 1em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-.about-photo img {
-  display: block;
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  object-fit: cover;
-  border-radius: var(--radius-card);
-  border: var(--border-width) solid var(--color-border);
+@media (min-width: 761px) {
+  #page-content > .about-page { inline-size: min(56%, 31rem); }
 }
 
-.about-photo figcaption {
-  margin: 0;
-}
-
-@media (max-width: 760px) {
-  .about-interests {
-    grid-template-columns: 1fr;
-    gap: var(--space-24);
-  }
+@media (max-width: 440px) {
+  .about-details { grid-template-columns: minmax(0, 1fr); }
 }

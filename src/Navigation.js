@@ -45,7 +45,7 @@ function menuIsOpen() {
 
 function buildRouteShell(route) {
   if (route === homeRoute) return { nodes: homeContent, title: homeTitle };
-  if (route.path === '/about') return { nodes: [createAboutPage(base)], title: `${route.heading} — ${SITE_CONTENT.identity.shortName}` };
+  if (route.path === '/about') return { nodes: [createAboutPage()], title: `${route.heading} — ${SITE_CONTENT.identity.shortName}` };
   if (route.path === '/contact') return { nodes: [createContactPage()], title: `${route.heading} — ${SITE_CONTENT.identity.shortName}` };
   if (route.project) return { nodes: [createProjectDetail(route.project, base)], title: `${route.heading} — ${SITE_CONTENT.identity.shortName}` };
   const section = document.createElement('section');

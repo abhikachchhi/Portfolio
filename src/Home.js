@@ -4,11 +4,7 @@ const roleEl = document.querySelector('.home-role');
 if (roleEl) roleEl.textContent = SITE_CONTENT.home.roleLabel;
 
 const heroHeading = document.querySelector('.home .hero-heading');
-if (heroHeading) {
-  const period = document.createElement('span');
-  period.textContent = '.';
-  heroHeading.replaceChildren(document.createTextNode(SITE_CONTENT.home.heading), period);
-}
+if (heroHeading) heroHeading.textContent = SITE_CONTENT.home.heading;
 
 const bioEl = document.querySelector('.home-bio');
 if (bioEl) bioEl.textContent = SITE_CONTENT.home.intro;

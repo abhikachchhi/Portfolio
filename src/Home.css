@@ -1,15 +1,14 @@
 #page-content:has(.home) { display: flex; }
 
 .home {
-  /* Keep the introduction below the brightest part of the scene around 40% viewport height. */
-  --home-clearance: max(49svh, calc(40svh + clamp(var(--space-64), 5vw, var(--space-96))));
   display: flex;
   flex: 1;
   flex-direction: column;
   justify-content: flex-end;
   min-inline-size: 0;
-  padding-block: max(var(--space-24), calc(var(--home-clearance) - var(--site-header-height)))
-    clamp(var(--space-24), 5svh, var(--space-48));
+  /* Bottom alignment leaves the space above the intro flexible on short screens. */
+  padding-block: clamp(var(--space-8), 3svh, var(--space-24))
+    clamp(var(--space-16), 5svh, var(--space-48));
 }
 
 .home-intro {
@@ -23,8 +22,7 @@
 .home-bio,
 .home-location { margin: 0; }
 
-.home-role,
-.home .hero-heading span { color: var(--color-accent); }
+.home-role { color: var(--color-accent); }
 
 .home-bio {
   max-inline-size: 36ch;
@@ -63,7 +61,7 @@
   border-top: 0;
 }
 
-.shell:has(.home) :is(.footer-name, .back-to-top) { display: none; }
+.shell:has(.home) .footer-name { display: none; }
 
 .shell:has(.home) .home-location {
   display: grid;
@@ -99,7 +97,7 @@
   .home-intro { --font-size-hero: clamp(2.5rem, 9vw, 4.25rem); }
 }
 
-@media (min-width: 761px) and (max-height: 680px) {
+@media (max-height: 680px) {
   .home { padding-block-end: var(--space-16); }
   .home-intro { gap: var(--space-8); }
   .home-actions { margin-block-start: 0; }

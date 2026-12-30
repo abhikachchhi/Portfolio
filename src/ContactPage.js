@@ -45,10 +45,6 @@ export function createContactPage() {
   heading.className = 'page-heading contact-page__heading';
   heading.textContent = "Let's connect.";
 
-  const intro = document.createElement('p');
-  intro.className = 'contact-page__intro text-muted';
-  intro.textContent = 'Open to opportunities, collaborations, and interesting conversations.';
-
   const list = document.createElement('ul');
   list.className = 'contact-list';
   list.setAttribute('aria-label', 'Contact methods');
@@ -138,6 +134,6 @@ export function createContactPage() {
     list.append(item);
   }
 
-  section.append(heading, intro, list);
+  section.append(heading, list);
   return section;
 }

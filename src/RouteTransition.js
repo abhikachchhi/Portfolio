@@ -7,6 +7,10 @@ export const TRANSITION_CONFIG = Object.freeze({
     travelling: 450,
     arriving: 450
   }),
+  homeToAbout: Object.freeze({
+    extraApproachMs: 100,
+    extraTravelMs: 150
+  }),
   navigation: Object.freeze({
     commitProgress: 0.45,
     maxLoadWait: 850,
@@ -14,7 +18,7 @@ export const TRANSITION_CONFIG = Object.freeze({
   }),
   starFlight: Object.freeze({
     peakWarp: 1,
-    extraTravelPerSkippedPage: 420,
+    extraTravelPerSkippedPage: 250,
     previewTravel: 2000,
     recovery: 450
   }),
@@ -229,12 +233,17 @@ export function createTransitionController(initialRoute = null, durations = TRAN
     if (pending?.committed && state.phase === 'arriving') finish();
     if (pending) return false;
 
+    const homeToAbout = state.currentRoute === '/' && destinationRoute === '/about';
     const skippedPages = Math.max(0, routeDistance - 1);
     const baseTravel = configuredDurations.travelling;
-    const travelling = baseTravel > 0 ? baseTravel + skippedPages * TRANSITION_CONFIG.starFlight.extraTravelPerSkippedPage : 0;
+    const extraTravel = homeToAbout ? TRANSITION_CONFIG.homeToAbout.extraTravelMs : 0;
+    const travelling = baseTravel > 0
+      ? baseTravel + extraTravel + skippedPages * TRANSITION_CONFIG.starFlight.extraTravelPerSkippedPage
+      : 0;
     const sequence = isReturningHome(state.currentRoute, destinationRoute)
       ? homeReturnSequence(configuredDurations, travelling)
       : flightSequence(configuredDurations, state.currentRoute === '/', travelling);
+    if (homeToAbout && sequence.approaching > 0) sequence.approaching += TRANSITION_CONFIG.homeToAbout.extraApproachMs;
     if (Number.isFinite(departureDuration) && departureDuration >= 0) sequence.departing = departureDuration;
     const timeline = createTimeline(sequence);
     const travel = timeline.steps.find(step => step.phase === 'travelling');
