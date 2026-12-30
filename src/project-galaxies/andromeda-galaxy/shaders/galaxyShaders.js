@@ -55,6 +55,11 @@ export const STAR_VERTEX_SHADER = /* glsl */ `
     vKind = aKind;
 
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    if (-mvPosition.z <= 0.25) {
+      gl_PointSize = 0.0;
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
     float dist = max(-mvPosition.z, 1.0);
 
     float sizePx = aSize * uPixelRatio * uSizeScale * (300.0 / dist);
@@ -119,11 +124,16 @@ export const NEBULA_VERTEX_SHADER = /* glsl */ `
     vSeed = aSeed;
 
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    if (-mvPosition.z <= 0.8) {
+      gl_PointSize = 0.0;
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
     float dist = max(-mvPosition.z, 1.0);
     vAlpha = aAlpha * smoothstep(0.8, 3.6, -mvPosition.z);
 
     float sizePx = aSize * uPixelRatio * uSizeScale * (320.0 / dist);
-    gl_PointSize = clamp(sizePx, 2.0, 320.0);
+    gl_PointSize = clamp(sizePx, 2.0, 180.0);
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
@@ -137,6 +147,7 @@ export const NEBULA_FRAGMENT_SHADER = /* glsl */ `
   varying float vSeed;
 
   void main() {
+    if (vAlpha < 0.004) discard;
     vec2 uv = gl_PointCoord - 0.5;
     float dist = length(uv);
     if (dist > 0.5) discard;
@@ -179,11 +190,16 @@ export const DUST_VERTEX_SHADER = /* glsl */ `
     vSeed = aSeed;
 
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    if (-mvPosition.z <= 0.8) {
+      gl_PointSize = 0.0;
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
     float dist = max(-mvPosition.z, 1.0);
     vAlpha = aAlpha * smoothstep(0.8, 3.6, -mvPosition.z);
 
     float sizePx = aSize * uPixelRatio * uSizeScale * (320.0 / dist);
-    gl_PointSize = clamp(sizePx, 2.0, 260.0);
+    gl_PointSize = clamp(sizePx, 2.0, 160.0);
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
@@ -197,6 +213,7 @@ export const DUST_FRAGMENT_SHADER = /* glsl */ `
   varying float vSeed;
 
   void main() {
+    if (vAlpha < 0.004) discard;
     vec2 uv = gl_PointCoord - 0.5;
     float s = sin(vRotation);
     float c = cos(vRotation);

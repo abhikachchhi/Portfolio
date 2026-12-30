@@ -6,7 +6,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { PROJECT_ALIGNMENT, PROJECT_GALAXIES, PROJECT_GALAXY_ENTRY, PROJECT_TARGETING } from './ProjectGalaxiesConfig.js';
 import { createProjectGalaxyTargets, projectTargetGeometry, sampleTargetGeometry } from './ProjectGalaxyTargets.js';
-import { computeAlignedView, computeEntryCamera, computeStarfieldSync, createProjectAlignment } from './ProjectAlignment.js';
+import { computeAlignedView, computeDepartureCamera, computeEntryCamera, computeStarfieldSync, createProjectAlignment } from './ProjectAlignment.js';
 import { createGalaxyInterior } from './ProjectGalaxyInterior.js';
 
 export function projectGalaxyFrame(config, width, height, headerHeight) {
@@ -24,49 +24,8 @@ export function projectGalaxyFrame(config, width, height, headerHeight) {
   };
 }
 
-function createSystem(renderer, config, hdr) {
-  const scene = new THREE.Scene();
-  const rig = new THREE.Group();
-  rig.rotation.set(...config.orientation);
-  rig.position.z = config.depth;
-  const parallax = new THREE.Group();
-  rig.add(parallax);
-  scene.add(rig);
-
-  const models = config.models.map(([Model, preset]) => {
-    const model = new Model(preset, 1);
-    model.setRotationMultiplier(config.rotation);
-    parallax.add(model.root);
-    return model;
-  });
-
-  const primaryPreset = config.models[0]?.[1] ?? {};
-  const galaxyRadius = primaryPreset.radius ?? 14;
-  const coreGlows = [];
-  scene.traverse(object => {
-    const intensity = object.material?.uniforms?.uIntensity;
-    if (intensity && typeof intensity.value === 'number') {
-      coreGlows.push({ uniform: intensity, baseIntensity: intensity.value });
-    }
-  });
-
-  const camera = new THREE.PerspectiveCamera(config.camera.fov, config.frameAspect, 0.1, config.camera.far);
-  const baseCameraPos = new THREE.Vector3(...config.camera.position);
-  const baseCameraTarget = new THREE.Vector3(...config.camera.target);
-  const baseCameraOffset = baseCameraPos.clone().sub(baseCameraTarget);
-  const baseCameraRight = new THREE.Vector3(1, 0, 0);
-  const baseCameraUp = new THREE.Vector3(0, 1, 0);
-  camera.position.copy(baseCameraPos);
-  camera.lookAt(baseCameraTarget);
-  camera.updateMatrixWorld(true);
-  camera.matrixWorld.extractBasis(baseCameraRight, baseCameraUp, new THREE.Vector3());
-  const target = new THREE.WebGLRenderTarget(1, 1, {
-    type: hdr ? THREE.HalfFloatType : THREE.UnsignedByteType,
-    samples: Math.min(4, renderer.capabilities.maxSamples)
-  });
-  const composer = new EffectComposer(renderer, target);
-  composer.renderToScreen = false;
-  const { strength, radius, threshold } = config.bloom;
+function createBloomPass(bloomConfig) {
+  const { strength, radius, threshold } = bloomConfig;
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), strength, radius, threshold);
   // Filter bright points before downsampling and limit how much energy reaches the broadest mips.
   bloom.highPassUniforms.smoothWidth.value = 0.15;
@@ -100,6 +59,55 @@ function createSystem(renderer, config, hdr) {
   `;
   bloom.bloomTintColors[3].multiplyScalar(0.60);
   bloom.bloomTintColors[4].multiplyScalar(0.30);
+  return bloom;
+}
+
+function createSystem(renderer, config, hdr, isCompact) {
+  const scene = new THREE.Scene();
+  const rig = new THREE.Group();
+  rig.rotation.set(...config.orientation);
+  rig.position.z = config.depth;
+  const parallax = new THREE.Group();
+  rig.add(parallax);
+  scene.add(rig);
+
+  const models = config.models.map(([Model, preset]) => {
+    const model = new Model(preset, 1);
+    model.setRotationMultiplier(config.rotation);
+    parallax.add(model.root);
+    return model;
+  });
+
+  const primaryPreset = config.models[0]?.[1] ?? {};
+  const galaxyRadius = primaryPreset.radius ?? 14;
+  const coreGlows = [];
+  scene.traverse(object => {
+    const intensity = object.material?.uniforms?.uIntensity;
+    if (intensity && typeof intensity.value === 'number') {
+      coreGlows.push({ uniform: intensity, baseIntensity: intensity.value });
+    }
+  });
+
+  const interior = createGalaxyInterior(primaryPreset, isCompact, PROJECT_GALAXY_ENTRY);
+  scene.add(interior.group);
+
+  const camera = new THREE.PerspectiveCamera(config.camera.fov, config.frameAspect, 0.1, config.camera.far);
+  const baseCameraPos = new THREE.Vector3(...config.camera.position);
+  const baseCameraTarget = new THREE.Vector3(...config.camera.target);
+  const baseCameraOffset = baseCameraPos.clone().sub(baseCameraTarget);
+  const baseCameraRight = new THREE.Vector3(1, 0, 0);
+  const baseCameraUp = new THREE.Vector3(0, 1, 0);
+  camera.position.copy(baseCameraPos);
+  camera.lookAt(baseCameraTarget);
+  camera.updateMatrixWorld(true);
+  camera.matrixWorld.extractBasis(baseCameraRight, baseCameraUp, new THREE.Vector3());
+  const target = new THREE.WebGLRenderTarget(1, 1, {
+    type: hdr ? THREE.HalfFloatType : THREE.UnsignedByteType,
+    samples: 0
+  });
+  const composer = new EffectComposer(renderer, target);
+  composer.renderToScreen = false;
+  const bloom = createBloomPass(config.bloom);
   const passes = [
     new RenderPass(scene, camera),
     bloom,
@@ -108,9 +116,9 @@ function createSystem(renderer, config, hdr) {
   for (const pass of passes) composer.addPass(pass);
 
   return {
-    config, scene, models, primaryPreset, galaxyRadius, coreGlows, interior: null, parallax, camera,
+    config, scene, models, primaryPreset, galaxyRadius, coreGlows, interior, parallax, camera,
     baseCameraPos, baseCameraTarget, baseCameraOffset, baseCameraRight, baseCameraUp,
-    composer, passes, width: 0, height: 0, pixelRatio: 0, elapsed: 0
+    composer, passes, width: 0, height: 0, pixelRatio: 0, elapsed: 0, targetElapsed: 0
   };
 }
 
@@ -177,16 +185,86 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
   const pointer = new THREE.Vector2();
   const pointerTarget = new THREE.Vector2();
   const hdr = Boolean(gl.getExtension('EXT_color_buffer_float'));
+  const FLIGHT_PIXEL_BUDGET = 1350000;
+  let flightComposer = null;
+  let flightPass = null;
+  let flightBloom = null;
+  let flightPasses = null;
+  let flightWidth = 0;
+  let flightHeight = 0;
+
+  function flightDimensions(width, height) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.35);
+    const rawW = Math.max(1, Math.round(width * dpr));
+    const rawH = Math.max(1, Math.round(height * dpr));
+    const pixels = rawW * rawH;
+    if (pixels <= FLIGHT_PIXEL_BUDGET) return { flightW: rawW, flightH: rawH, flightDpr: dpr };
+    const scale = Math.sqrt(FLIGHT_PIXEL_BUDGET / pixels);
+    return {
+      flightW: Math.max(1, Math.round(rawW * scale)),
+      flightH: Math.max(1, Math.round(rawH * scale)),
+      flightDpr: dpr * scale
+    };
+  }
+
+  function ensureFlightComposer(flightW, flightH, dummyScene, dummyCamera, bloomConfig) {
+    if (!flightComposer) {
+      const rt = new THREE.WebGLRenderTarget(flightW, flightH, {
+        type: hdr ? THREE.HalfFloatType : THREE.UnsignedByteType,
+        samples: 0
+      });
+      flightComposer = new EffectComposer(renderer, rt);
+      flightComposer.renderToScreen = false;
+      flightPass = new RenderPass(dummyScene, dummyCamera);
+      flightBloom = createBloomPass(bloomConfig);
+      flightPasses = [flightPass, flightBloom, new OutputPass()];
+      for (const pass of flightPasses) flightComposer.addPass(pass);
+      flightWidth = flightW;
+      flightHeight = flightH;
+      return;
+    }
+    if (flightW !== flightWidth || flightH !== flightHeight) {
+      flightComposer.setSize(flightW, flightH);
+      flightWidth = flightW;
+      flightHeight = flightH;
+    }
+  }
+
+  function disposeFlightComposer() {
+    if (!flightComposer) return;
+    for (const pass of flightPasses) {
+      pass.materialHighPassFilter?.dispose();
+      pass.dispose();
+    }
+    flightComposer.dispose();
+    flightComposer = null;
+    flightPass = null;
+    flightBloom = null;
+    flightPasses = null;
+    flightWidth = 0;
+    flightHeight = 0;
+  }
+
   const alignment = createProjectAlignment(PROJECT_ALIGNMENT, PROJECT_GALAXY_ENTRY);
   let lastReducedMotion = false;
   let pendingDetailId;
   let activeDetailId;
+  let transitionTick = 0;
   let hud;
 
   function restoreSystemState(system) {
     if (system.camera.fov !== system.config.camera.fov) {
       system.camera.fov = system.config.camera.fov;
       system.camera.updateProjectionMatrix();
+    }
+    if (system.inFlight) {
+      system.inFlight = false;
+      if (system.width > 0 && system.height > 0) {
+        system.camera.aspect = system.width / system.height;
+        system.camera.updateProjectionMatrix();
+        const pointScale = system.height / REFERENCE_HEIGHT;
+        for (const model of system.models) model.setPixelRatio(pointScale);
+      }
     }
     for (const glow of system.coreGlows) glow.uniform.value = glow.baseIntensity;
     if (system.interior) system.interior.group.visible = false;
@@ -196,7 +274,10 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
     alignment.reset();
     pendingDetailId = undefined;
     activeDetailId = undefined;
-    for (const system of systems) restoreSystemState(system);
+    for (const system of systems) {
+      restoreSystemState(system);
+      system.targetLayout = undefined;
+    }
     hud?.dispose();
     hud = undefined;
     material.uniforms.galaxy.value = null;
@@ -249,6 +330,7 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
 
   function dispose() {
     suspend();
+    disposeFlightComposer();
     for (const system of systems) disposeSystem(system);
     systems.length = 0;
     quad.dispose();
@@ -258,16 +340,16 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
 
   function warmNextSystem({ width, height, headerHeight }) {
     if (systems.length >= PROJECT_GALAXIES.length) return;
-    const ratioX = gl.drawingBufferWidth / width;
-    const ratioY = gl.drawingBufferHeight / height;
-    const pixelRatio = Math.min(ratioX, ratioY, 2);
+    const composerDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pixelRatio = composerDpr;
+    const isCompact = width / Math.max(1, height) < 1.12;
     const config = PROJECT_GALAXIES[systems.length];
-    const system = createSystem(renderer, config, hdr);
+    const system = createSystem(renderer, config, hdr, isCompact);
     system.focusLight = 1;
     systems.push(system);
     const frame = projectGalaxyFrame(config, width, height, headerHeight);
-    const w = Math.max(1, Math.round(frame.width * ratioX));
-    const h = Math.max(1, Math.round(frame.height * ratioY));
+    const w = Math.max(1, Math.round(frame.width * composerDpr * PROJECT_ALIGNMENT.lockedScale));
+    const h = Math.max(1, Math.round(frame.height * composerDpr * PROJECT_ALIGNMENT.lockedScale));
     system.composer.setSize(w, h);
     system.camera.aspect = w / h;
     system.camera.updateProjectionMatrix();
@@ -275,7 +357,15 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
     for (const model of system.models) model.setPixelRatio(pointScale);
     Object.assign(system, { width: w, height: h, pixelRatio });
     renderer.toneMappingExposure = config.exposure;
+    // Pre-compile interior particle shaders at zero opacity so flight handoff never stalls
+    if (system.interior) system.interior.group.visible = true;
     system.composer.render(0);
+    if (system.interior) system.interior.group.visible = false;
+    system.targetGeometry = sampleTargetGeometry(system.models);
+    if (!flightComposer) {
+      const { flightW, flightH } = flightDimensions(width, height);
+      ensureFlightComposer(flightW, flightH, system.scene, system.camera, config.bloom);
+    }
     return system;
   }
 
@@ -290,12 +380,14 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
   }
 
   function render({ width, height, headerHeight, elapsed, reducedMotion, opacity, mouseX, mouseY,
-    scale = 1, anchor = [0.5, 0.5], drift = [0, 0], showTargets = false, allowWarmup = true, detailId }) {
+    scale = 1, anchor = [0.5, 0.5], drift = [0, 0], showTargets = false, allowWarmup = true, detailId,
+    isTransitioning = false, detailDeparture = null }) {
     lastReducedMotion = Boolean(reducedMotion);
-    syncDetail(detailId);
+    if (!isTransitioning) syncDetail(detailId);
     const ratioX = gl.drawingBufferWidth / width;
     const ratioY = gl.drawingBufferHeight / height;
-    const pixelRatio = Math.min(ratioX, ratioY, 2);
+    const composerDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pixelRatio = composerDpr;
     const dt = reducedMotion ? 0 : Math.min(elapsed, 0.05);
     if (!reducedMotion) {
       pointerTarget.set(mouseX, mouseY);
@@ -316,35 +408,116 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
       const visible = opacity > 0 && systems.length === PROJECT_GALAXIES.length;
       if (targetHost && visible && showTargets && !hud) {
         hud = createProjectGalaxyTargets(targetHost, PROJECT_GALAXIES, onTargetChange, handleSelect, handleReturn);
-        for (const system of systems) system.targetGeometry = sampleTargetGeometry(system.models);
+        for (const system of systems) system.targetGeometry ??= sampleTargetGeometry(system.models);
       }
       if (hud) hud.syncAlignment(snapshot);
       const active = showTargets && !snapshot.interactionLocked ? hud?.active() : undefined;
-      for (const system of systems) {
+      const staggerTransition = Boolean(isTransitioning && visible && systems.length === PROJECT_GALAXIES.length);
+      if (staggerTransition) transitionTick = (transitionTick + 1) % systems.length;
+      for (let systemIndex = 0; systemIndex < systems.length; systemIndex++) {
+        const system = systems[systemIndex];
         if (!visible && system !== warmingSystem) continue;
-        const { config, scene, models, primaryPreset, coreGlows, parallax, camera, baseCameraTarget, baseCameraOffset,
+        const { config, scene, models, coreGlows, parallax, camera, baseCameraTarget, baseCameraOffset,
           baseCameraRight, baseCameraUp, composer } = system;
         const frame = projectGalaxyFrame(config, width, height, headerHeight);
+        if (detailDeparture && visible) {
+          if (config.id !== detailDeparture.id) continue;
+          const recedingPhase2 = detailDeparture.direction < 0 && detailDeparture.progress >= 0.48;
+          const { flightW, flightH, flightDpr } = flightDimensions(width, height);
+          const lockedH = Math.max(1, Math.round(frame.height * (flightH / Math.max(1, height)) * PROJECT_ALIGNMENT.lockedScale));
+          const delta = dt * config.animationSpeed;
+          const depCam = computeDepartureCamera(system, detailDeparture, flightW, flightH, lockedH, drift,
+            PROJECT_ALIGNMENT, PROJECT_GALAXY_ENTRY, REFERENCE_HEIGHT);
+
+          if (recedingPhase2) {
+            // Switch back to the small pre-warmed galaxy composer while the Nebula fades in
+            const wasInFlight = Boolean(system.inFlight);
+            restoreSystemState(system);
+            const throttle = !wasInFlight && depCam.recedeScale < 0.55;
+            const shouldDraw = !throttle || !system.recedeSkip;
+            system.recedeSkip = throttle ? !system.recedeSkip : false;
+            if (shouldDraw) {
+              const stepDelta = throttle ? delta * 2 : delta;
+              system.elapsed += stepDelta;
+              camera.position.copy(depCam.position);
+              camera.lookAt(depCam.lookAt);
+              for (const model of models) model.update(system.elapsed, stepDelta);
+              renderer.toneMappingExposure = config.exposure;
+              composer.render(stepDelta);
+            }
+            const s = depCam.recedeScale;
+            const cx = anchor[0] + (0.5 - anchor[0]) * s;
+            const cy = anchor[1] + (0.5 - anchor[1]) * s;
+            const rw = (frame.width * PROJECT_ALIGNMENT.lockedScale / Math.max(1, width)) * s;
+            const rh = (frame.height * PROJECT_ALIGNMENT.lockedScale / Math.max(1, height)) * s;
+            renderer.setRenderTarget(null);
+            renderer.setViewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+            material.uniforms.galaxy.value = composer.readBuffer.texture;
+            material.uniforms.opacity.value = opacity * config.opacity;
+            material.uniforms.edgeFade.value = 1;
+            material.uniforms.rect.value.set(cx - rw * 0.5, cy - rh * 0.5, rw, rh);
+            quad.render(renderer);
+            break;
+          }
+
+          system.inFlight = true;
+          system.recedeSkip = false;
+          ensureFlightComposer(flightW, flightH, scene, camera, config.bloom);
+          flightPass.scene = scene;
+          flightPass.camera = camera;
+          flightBloom.strength = config.bloom.strength;
+          flightBloom.radius = config.bloom.radius;
+          flightBloom.threshold = config.bloom.threshold;
+
+          system.elapsed += delta;
+          camera.fov = depCam.fov;
+          camera.aspect = flightW / Math.max(1, flightH);
+          camera.updateProjectionMatrix();
+          camera.position.copy(depCam.position);
+          camera.lookAt(depCam.lookAt);
+
+          for (const model of models) {
+            model.setPixelRatio(depCam.pointScale);
+            model.update(system.elapsed, delta);
+          }
+          for (const glow of coreGlows) glow.uniform.value = glow.baseIntensity * depCam.coreFade;
+
+          system.interior.update(camera, dt, depCam.interiorSpeed, depCam.interiorOpacity,
+            depCam.starStreak, flightDpr, reducedMotion);
+
+          renderer.toneMappingExposure = config.exposure * depCam.galaxyBrightness;
+          flightComposer.render(delta);
+
+          renderer.setRenderTarget(null);
+          renderer.setViewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+          material.uniforms.galaxy.value = flightComposer.readBuffer.texture;
+          material.uniforms.opacity.value = opacity * config.opacity;
+          material.uniforms.edgeFade.value = 0;
+          material.uniforms.rect.value.set(0, 0, 1, 1);
+          quad.render(renderer);
+          break;
+        }
         const isSelected = snapshot.selectedId === config.id;
         const inFullscreen = Boolean(visible && isSelected && snapshot.fullscreen);
 
         if (inFullscreen) {
-          const fullW = gl.drawingBufferWidth;
-          const fullH = gl.drawingBufferHeight;
-          const lockedH = Math.max(1, Math.round(frame.height * ratioY * PROJECT_ALIGNMENT.lockedScale));
-          const resized = fullW !== system.width || fullH !== system.height || pixelRatio !== system.pixelRatio;
-          if (resized) {
-            composer.setSize(fullW, fullH);
-            Object.assign(system, { width: fullW, height: fullH, pixelRatio });
-          }
+          system.inFlight = true;
+          const { flightW, flightH, flightDpr } = flightDimensions(width, height);
+          ensureFlightComposer(flightW, flightH, scene, camera, config.bloom);
+          flightPass.scene = scene;
+          flightPass.camera = camera;
+          flightBloom.strength = config.bloom.strength;
+          flightBloom.radius = config.bloom.radius;
+          flightBloom.threshold = config.bloom.threshold;
 
+          const lockedH = Math.max(1, Math.round(frame.height * (flightH / Math.max(1, height)) * PROJECT_ALIGNMENT.lockedScale));
           const delta = dt * config.animationSpeed;
           system.elapsed += delta;
-          const entryCam = computeEntryCamera(system, snapshot, fullW, fullH, lockedH, drift,
+          const entryCam = computeEntryCamera(system, snapshot, flightW, flightH, lockedH, drift,
             PROJECT_ALIGNMENT, PROJECT_GALAXY_ENTRY, REFERENCE_HEIGHT);
 
           camera.fov = entryCam.fov;
-          camera.aspect = fullW / Math.max(1, fullH);
+          camera.aspect = flightW / Math.max(1, flightH);
           camera.updateProjectionMatrix();
           camera.position.copy(entryCam.position);
           camera.lookAt(entryCam.lookAt);
@@ -355,23 +528,20 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
           }
           for (const glow of coreGlows) glow.uniform.value = glow.baseIntensity * entryCam.coreFade;
 
-          const compact = width / height < 1.12;
-          system.interior ??= createGalaxyInterior(primaryPreset, compact, PROJECT_GALAXY_ENTRY);
-          if (!system.interior.group.parent) scene.add(system.interior.group);
           system.interior.update(camera, dt, snapshot.interiorSpeed, snapshot.interiorOpacity,
-            snapshot.starStreak, pixelRatio, reducedMotion);
+            snapshot.starStreak, flightDpr, reducedMotion);
 
           renderer.toneMappingExposure = config.exposure * entryCam.galaxyBrightness;
-          composer.render(delta);
+          flightComposer.render(delta);
 
-          if (hud && !snapshot.locked) {
+          if (hud && !snapshot.locked && snapshot.bracketOpacity > 0.01) {
             const fullFrame = { x: 0, y: 0, width, height };
-            hud.position(config.id, projectTargetGeometry(system.targetGeometry, camera, fullFrame), width, height);
+            hud.position(config.id, projectTargetGeometry(system.targetGeometry, camera, fullFrame, false), width, height, false);
           }
 
           renderer.setRenderTarget(null);
-          renderer.setViewport(0, 0, fullW, fullH);
-          material.uniforms.galaxy.value = composer.readBuffer.texture;
+          renderer.setViewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+          material.uniforms.galaxy.value = flightComposer.readBuffer.texture;
           material.uniforms.opacity.value = opacity * config.opacity;
           material.uniforms.edgeFade.value = 0;
           material.uniforms.rect.value.set(0, 0, 1, 1);
@@ -386,9 +556,8 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
           : null;
         const w = Math.max(1, Math.round(frame.width * ratioX));
         const h = Math.max(1, Math.round(frame.height * ratioY));
-        const renderScale = isSelected && snapshot.interactionLocked ? PROJECT_ALIGNMENT.lockedScale : 1;
-        const targetW = Math.max(1, Math.round(frame.width * ratioX * renderScale));
-        const targetH = Math.max(1, Math.round(frame.height * ratioY * renderScale));
+        const targetW = Math.max(1, Math.round(frame.width * composerDpr * PROJECT_ALIGNMENT.lockedScale));
+        const targetH = Math.max(1, Math.round(frame.height * composerDpr * PROJECT_ALIGNMENT.lockedScale));
         const resized = targetW !== system.width || targetH !== system.height || pixelRatio !== system.pixelRatio;
         if (resized) {
           composer.setSize(targetW, targetH);
@@ -401,8 +570,10 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
 
         const systemOpacity = aligned ? aligned.opacity : 1;
         const drawSystem = !visible || systemOpacity > 0.002;
-        if (drawSystem && (!reducedMotion || resized || snapshot.animating || snapshot.locked)) {
-          const delta = dt * config.animationSpeed;
+        const skipNonSelected = Boolean(snapshot.interactionLocked && !isSelected && !resized);
+        const staggerDraw = !staggerTransition || resized || systemIndex === transitionTick;
+        if (drawSystem && !skipNonSelected && staggerDraw && (!reducedMotion || resized || snapshot.animating || snapshot.locked)) {
+          const delta = dt * config.animationSpeed * (staggerTransition ? systems.length : 1);
           system.elapsed += delta;
           if (aligned) {
             const distScale = 1 - aligned.dolly;
@@ -434,11 +605,20 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
         };
 
         if (hud && (!snapshot.interactionLocked || (isSelected && !snapshot.locked))) {
-          const layout = [displayFrame.x, displayFrame.y, displayFrame.width, displayFrame.height,
-            width, height, snapshot.phase].join(',');
-          if (resized || !reducedMotion || snapshot.animating || system.targetLayout !== layout) {
-            hud.position(config.id, projectTargetGeometry(system.targetGeometry, camera, displayFrame), width, height);
-            system.targetLayout = layout;
+          const hudVisible = !snapshot.interactionLocked || snapshot.bracketOpacity > 0.01 || snapshot.labelOpacity > 0.01;
+          if (hudVisible) {
+            const layout = [displayFrame.x, displayFrame.y, displayFrame.width, displayFrame.height,
+              width, height, snapshot.phase].join(',');
+            const needClip = !snapshot.interactionLocked;
+            system.targetElapsed += dt;
+            const due = resized || !system.targetLayout || system.targetLayout !== layout ||
+              (snapshot.interactionLocked ? true : system.targetElapsed >= 0.16);
+            if (due) {
+              hud.position(config.id, projectTargetGeometry(system.targetGeometry, camera, displayFrame, needClip),
+                width, height, needClip);
+              system.targetLayout = layout;
+              system.targetElapsed = 0;
+            }
           }
         }
         const light = snapshot.interactionLocked ? 1

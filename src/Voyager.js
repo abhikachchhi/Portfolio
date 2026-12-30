@@ -354,7 +354,7 @@ export function createVoyagerLayer(gl, onReady) {
 
     const tier = layoutTier(width);
     const maxDpr = tier === 'mobile' ? cfg.performance.mobilePixelRatio : cfg.performance.maxPixelRatio;
-    const ratio = Math.min(gl.drawingBufferWidth / Math.max(1, width), maxDpr);
+    const ratio = Math.min(window.devicePixelRatio || 1, maxDpr);
     const w = Math.max(1, Math.round(width * ratio));
     const h = Math.max(1, Math.round(height * ratio));
 
@@ -470,6 +470,44 @@ export function createVoyagerLayer(gl, onReady) {
     }
   }
 
+  function warmup(width, height) {
+    if (disposed || !loaded || targetW > 0 || width <= 0 || height <= 0) return;
+    const tier = layoutTier(width);
+    const maxDpr = tier === 'mobile' ? cfg.performance.mobilePixelRatio : cfg.performance.maxPixelRatio;
+    const ratio = Math.min(window.devicePixelRatio || 1, maxDpr);
+    const w = Math.max(1, Math.round(width * ratio));
+    const h = Math.max(1, Math.round(height * ratio));
+    targetW = w;
+    targetH = h;
+    renderTarget.setSize(w, h);
+    camera.aspect = w / Math.max(1, h);
+    camera.updateProjectionMatrix();
+
+    const useShadows = tier !== 'mobile' || cfg.performance.mobileShadows;
+    if (keyLight.castShadow !== useShadows) {
+      keyLight.castShadow = useShadows;
+      renderer.shadowMap.enabled = useShadows;
+    }
+
+    const pos = cfg.model.position[tier] ?? cfg.model.position.desktop;
+    const sc = cfg.model.scale[tier] ?? cfg.model.scale.desktop;
+    placementGroup.position.set(pos[0], pos[1], pos[2]);
+    modelGroup.scale.setScalar(sc);
+    camera.position.set(0, 0, cfg.motion.viewingDistance[tier] ?? cfg.motion.viewingDistance.desktop);
+    camera.lookAt(0, 0, 0);
+
+    renderer.resetState();
+    try {
+      renderer.toneMappingExposure = cfg.lighting.exposure;
+      renderer.setRenderTarget(renderTarget);
+      renderer.clear(true, true, true);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+    } finally {
+      renderer.resetState();
+    }
+  }
+
   function dispose() {
     if (disposed) return;
     disposed = true;
@@ -485,6 +523,8 @@ export function createVoyagerLayer(gl, onReady) {
 
   return {
     render,
+    warmup,
+    warmed: () => targetW > 0,
     ready: () => loaded,
     failed: () => loadFailed,
     isAnimating: () => signalLevel > 0.004 || Boolean(signalChannel),

@@ -74,6 +74,11 @@ const INTERIOR_STAR_VS = /* glsl */ `
     vPhase = aPhase;
     vColor = aColor;
     vAlpha = aAlpha * farFade * nearFade;
+    if (vAlpha < 0.002) {
+      gl_PointSize = 0.0;
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
 
     float dist = max(-p.z + 1.5, 1.5);
     float sizePx = aSize * uPixelRatio * (34.0 / dist) * (1.0 + vStreak * 1.9);
@@ -139,10 +144,15 @@ const INTERIOR_WISP_VS = /* glsl */ `
 
     vColor = aColor;
     vAlpha = aAlpha * farFade * nearFade;
+    if (vAlpha < 0.002) {
+      gl_PointSize = 0.0;
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
     vSeed = aSeed;
 
     float dist = max(-p.z + 4.0, 4.0);
-    gl_PointSize = clamp(aSize * uPixelRatio * (46.0 / dist), 6.0, 220.0);
+    gl_PointSize = clamp(aSize * uPixelRatio * (46.0 / dist), 6.0, 140.0);
     gl_Position = projectionMatrix * vec4(p, 1.0);
   }
 `;

@@ -441,11 +441,13 @@ export function createConstellationLayer(gl, config = CONSTELLATION_CONFIG, targ
   let lineStartData = new Float32Array(0);
   let lineEndData = new Float32Array(0);
   let lineIllumData = new Float32Array(0);
+  let lineBufCapacity = 0;
   let starCenterData = new Float32Array(0);
   let starParamData = new Float32Array(0);
   let starColorData = new Float32Array(0);
   let starTwinkleData = new Float32Array(0);
   let starHoverData = new Float32Array(0);
+  let starBufCapacity = 0;
 
   const starStates = new Map();
   const lineStates = new Map();
@@ -681,7 +683,6 @@ export function createConstellationLayer(gl, config = CONSTELLATION_CONFIG, targ
     animating = stillAnimating || snapshot.animating;
 
     const ratio = gl.drawingBufferWidth / Math.max(1, width);
-    const prevBlend = gl.getParameter(gl.BLEND);
 
     try {
       gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
@@ -693,14 +694,19 @@ export function createConstellationLayer(gl, config = CONSTELLATION_CONFIG, targ
 
       // 1. Connecting lines beneath stars
       if (lines.length > 0 && (config.lines.opacity > 0 || CONSTELLATION_TARGETING.connectedLineOpacity > 0)) {
+        const reallocateLines = lines.length !== lineBufCapacity;
+        if (reallocateLines) lineBufCapacity = lines.length;
         gl.useProgram(lineProgram);
         gl.bindVertexArray(lineVao);
         gl.bindBuffer(gl.ARRAY_BUFFER, lineStartBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, lineStartData, gl.DYNAMIC_DRAW);
+        if (reallocateLines) gl.bufferData(gl.ARRAY_BUFFER, lineStartData, gl.DYNAMIC_DRAW);
+        else gl.bufferSubData(gl.ARRAY_BUFFER, 0, lineStartData);
         gl.bindBuffer(gl.ARRAY_BUFFER, lineEndBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, lineEndData, gl.DYNAMIC_DRAW);
+        if (reallocateLines) gl.bufferData(gl.ARRAY_BUFFER, lineEndData, gl.DYNAMIC_DRAW);
+        else gl.bufferSubData(gl.ARRAY_BUFFER, 0, lineEndData);
         gl.bindBuffer(gl.ARRAY_BUFFER, lineIllumBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, lineIllumData, gl.DYNAMIC_DRAW);
+        if (reallocateLines) gl.bufferData(gl.ARRAY_BUFFER, lineIllumData, gl.DYNAMIC_DRAW);
+        else gl.bufferSubData(gl.ARRAY_BUFFER, 0, lineIllumData);
 
         gl.uniform2f(uLine.resolution, gl.drawingBufferWidth, gl.drawingBufferHeight);
         gl.uniform1f(uLine.pixelRatio, ratio);
@@ -714,18 +720,25 @@ export function createConstellationLayer(gl, config = CONSTELLATION_CONFIG, targ
       }
 
       // 2. Luminous astronomical experience stars
+      const reallocateStars = stars.length !== starBufCapacity;
+      if (reallocateStars) starBufCapacity = stars.length;
       gl.useProgram(starProgram);
       gl.bindVertexArray(starVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, starCenterBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, starCenterData, gl.DYNAMIC_DRAW);
+      if (reallocateStars) gl.bufferData(gl.ARRAY_BUFFER, starCenterData, gl.DYNAMIC_DRAW);
+      else gl.bufferSubData(gl.ARRAY_BUFFER, 0, starCenterData);
       gl.bindBuffer(gl.ARRAY_BUFFER, starParamBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, starParamData, gl.DYNAMIC_DRAW);
+      if (reallocateStars) gl.bufferData(gl.ARRAY_BUFFER, starParamData, gl.DYNAMIC_DRAW);
+      else gl.bufferSubData(gl.ARRAY_BUFFER, 0, starParamData);
       gl.bindBuffer(gl.ARRAY_BUFFER, starColorBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, starColorData, gl.DYNAMIC_DRAW);
+      if (reallocateStars) gl.bufferData(gl.ARRAY_BUFFER, starColorData, gl.DYNAMIC_DRAW);
+      else gl.bufferSubData(gl.ARRAY_BUFFER, 0, starColorData);
       gl.bindBuffer(gl.ARRAY_BUFFER, starTwinkleBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, starTwinkleData, gl.DYNAMIC_DRAW);
+      if (reallocateStars) gl.bufferData(gl.ARRAY_BUFFER, starTwinkleData, gl.DYNAMIC_DRAW);
+      else gl.bufferSubData(gl.ARRAY_BUFFER, 0, starTwinkleData);
       gl.bindBuffer(gl.ARRAY_BUFFER, starHoverBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, starHoverData, gl.DYNAMIC_DRAW);
+      if (reallocateStars) gl.bufferData(gl.ARRAY_BUFFER, starHoverData, gl.DYNAMIC_DRAW);
+      else gl.bufferSubData(gl.ARRAY_BUFFER, 0, starHoverData);
 
       gl.uniform2f(uStar.resolution, gl.drawingBufferWidth, gl.drawingBufferHeight);
       gl.uniform1f(uStar.pixelRatio, ratio);
@@ -744,16 +757,21 @@ export function createConstellationLayer(gl, config = CONSTELLATION_CONFIG, targ
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, stars.length);
     } finally {
       gl.bindVertexArray(null);
-      if (!prevBlend) gl.disable(gl.BLEND);
+      gl.disable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ZERO);
     }
   }
 
-  function dispose() {
+  function suspend() {
     focus.reset();
     cachedFocusFrame = null;
     hud?.dispose();
     hud = undefined;
+    animating = false;
+  }
+
+  function dispose() {
+    suspend();
     for (const [kind, item] of resources) {
       if (kind === 'program') gl.deleteProgram(item);
       else if (kind === 'vao') gl.deleteVertexArray(item);
@@ -762,5 +780,5 @@ export function createConstellationLayer(gl, config = CONSTELLATION_CONFIG, targ
     resources.length = 0;
   }
 
-  return { render, stepFocus, isAnimating: () => animating || focus.getSnapshot().animating, dispose };
+  return { render, stepFocus, isAnimating: () => animating || focus.getSnapshot().animating, suspend, dispose };
 }

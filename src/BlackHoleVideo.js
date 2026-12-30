@@ -35,6 +35,7 @@ export function createBlackHoleVideo(gl, video) {
   }
 
   return {
+    texture,
     load,
     syncPlayback(reducedMotion) {
       if (reducedMotion || document.hidden) {

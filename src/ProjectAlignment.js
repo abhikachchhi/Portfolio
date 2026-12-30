@@ -92,6 +92,7 @@ function sampleFlightMetrics(timeMs, tl, entryConfig) {
 }
 
 export function createProjectAlignment(alignConfig = PROJECT_ALIGNMENT, entryConfig = PROJECT_GALAXY_ENTRY) {
+  const flightTimeline = buildFlightTimeline(entryConfig);
   let phase = 'overview';
   let selectedId = null;
   let phaseElapsed = 0;
@@ -236,7 +237,7 @@ export function createProjectAlignment(alignConfig = PROJECT_ALIGNMENT, entryCon
     const confirmMs = Math.max(0, alignConfig.targetConfirmationMs);
     const labelFadeMs = Math.max(1, alignConfig.labelFadeMs);
     const alignMs = Math.max(1, alignConfig.cameraAlignmentMs);
-    const tl = buildFlightTimeline(entryConfig);
+    const tl = flightTimeline;
     const returnMs = Math.max(1, entryConfig.returnDurationMs ?? alignConfig.returnDurationMs);
 
     if (phase === 'confirming' || phase === 'aligning' || phase === 'flight') {
@@ -286,21 +287,23 @@ export function createProjectAlignment(alignConfig = PROJECT_ALIGNMENT, entryCon
     } else if (phase === 'returning') {
       phaseElapsed += dt;
       const t = clampUnit(phaseElapsed / returnMs);
-      // Reverse flight first (0 -> 0.55), then pull back alignment to overview (0.45 -> 1.0)
-      const flightRet = 1 - smoothstep(clampUnit(t / 0.55));
-      const alignRet = 1 - ease(clampUnit((t - 0.32) / 0.68));
+      // Reverse flight smoothly (0 -> 0.62), overlapping with the pull-back to overview (0.36 -> 1.0)
+      const flightWindow = clampUnit(t / 0.62);
+      const flightRet = 1 - smoothstep(flightWindow);
+      const alignRet = 1 - ease(clampUnit((t - 0.36) / 0.64));
       flightProgress = returnStartFlight * flightRet;
       approachProgress = flightProgress;
       entryProgress = smoothstep(clampUnit((flightProgress - 0.25) / 0.75));
       alignProgress = returnStartAlign * alignRet;
       interiorOpacity = entryProgress;
-      interiorSpeed = entryConfig.interiorDriftSpeed * entryProgress;
+      interiorSpeed = -entryConfig.interiorDriftSpeed * (1 + 2.5 * Math.sin(Math.PI * flightWindow)) * entryProgress;
       starSpeed = 0;
       starStreak = 0;
       flightPhase = flightProgress > 0.01 ? 'deceleration' : 'none';
 
-      const fadeStart = Math.max(0, returnMs - labelFadeMs);
-      const fadeIn = smoothstep(clampUnit((phaseElapsed - fadeStart) / labelFadeMs));
+      const returnLabelFadeMs = Math.max(labelFadeMs, 280);
+      const fadeStart = Math.max(0, returnMs - returnLabelFadeMs);
+      const fadeIn = smoothstep(clampUnit((phaseElapsed - fadeStart) / returnLabelFadeMs));
       labelOpacity = fadeIn;
       bracketOpacity = fadeIn;
       if (phaseElapsed >= returnMs) {
@@ -365,6 +368,8 @@ const _p2 = new THREE.Vector3();
 const _pos = new THREE.Vector3();
 const _look = new THREE.Vector3();
 const _lookEnd = new THREE.Vector3();
+const _arrivalDir = new THREE.Vector3();
+const _fwdDir = new THREE.Vector3();
 
 export function computeEntryCamera(system, snapshot, fullW, fullH, lockedH, drift = [0, 0],
   alignConfig = PROJECT_ALIGNMENT, entryConfig = PROJECT_GALAXY_ENTRY, referenceHeight = 960) {
@@ -399,7 +404,7 @@ export function computeEntryCamera(system, snapshot, fullW, fullH, lockedH, drif
     .addScaledVector(baseCameraUp, (traj.verticalOffset + traj.arcHeight) * R);
 
   // P2: comfortable off-core arrival vantage inside the galaxy's particle distribution
-  const arrivalDir = new THREE.Vector3().copy(baseCameraOffset).normalize();
+  const arrivalDir = _arrivalDir.copy(baseCameraOffset).normalize();
   _p2.copy(baseCameraTarget)
     .addScaledVector(baseCameraRight, arr[0] * R)
     .addScaledVector(baseCameraUp, arr[1] * R)
@@ -435,6 +440,111 @@ export function computeEntryCamera(system, snapshot, fullW, fullH, lockedH, drif
     pointScale,
     coreFade,
     galaxyBrightness
+  };
+}
+
+export function computeDepartureCamera(system, departure, fullW, fullH, lockedH, drift = [0, 0],
+  alignConfig = PROJECT_ALIGNMENT, entryConfig = PROJECT_GALAXY_ENTRY, referenceHeight = 960) {
+  const { config, baseCameraTarget, baseCameraOffset, baseCameraRight, baseCameraUp, galaxyRadius } = system;
+  const baseFov = config.camera.fov;
+  const baseFovRad = THREE.MathUtils.degToRad(baseFov);
+  const heightRatio = Math.max(1, fullH) / Math.max(1, lockedH);
+  const tanHalfBase = Math.tan(baseFovRad * 0.5);
+  const fov0 = THREE.MathUtils.radToDeg(2 * Math.atan(tanHalfBase * heightRatio));
+
+  const per = entryConfig.perGalaxy?.[config.id] ?? {};
+  const arr = per.arrivalPosition ?? entryConfig.arrivalCameraPosition;
+  const lookOff = per.lookOffset ?? [-0.14, -0.04, -0.18];
+  const traj = entryConfig.trajectory;
+  const R = galaxyRadius ?? 14;
+  const arrivalDir = _arrivalDir.copy(baseCameraOffset).normalize();
+
+  _p0.copy(baseCameraTarget).addScaledVector(baseCameraOffset, 1 - alignConfig.alignmentDistance);
+  _p1.copy(baseCameraTarget)
+    .addScaledVector(baseCameraOffset, Math.max(0.18, 1 - entryConfig.travelDistance * 0.58))
+    .addScaledVector(baseCameraRight, traj.lateralOffset * R)
+    .addScaledVector(baseCameraUp, (traj.verticalOffset + traj.arcHeight) * R);
+  _p2.copy(baseCameraTarget)
+    .addScaledVector(baseCameraRight, arr[0] * R)
+    .addScaledVector(baseCameraUp, arr[1] * R)
+    .addScaledVector(arrivalDir, arr[2] * R);
+  _lookEnd.copy(baseCameraTarget)
+    .addScaledVector(baseCameraRight, lookOff[0] * R)
+    .addScaledVector(baseCameraUp, lookOff[1] * R)
+    .addScaledVector(arrivalDir, lookOff[2] * R);
+
+  const p = clampUnit(departure.progress);
+  let fov;
+  let coreFade;
+  let galaxyBrightness;
+  let interiorOpacity;
+  let interiorSpeed;
+  let starStreak;
+  let recedeScale = 1;
+
+  if (departure.direction > 0) {
+    // Forward exit (Experience / Contact): surge straight through the spiral arm out the far side
+    const easeP = smoothstep(p);
+    _fwdDir.copy(_lookEnd).sub(_p2).normalize();
+    const push = (0.35 * p + 0.65 * p * p) * R * 1.9;
+    _pos.copy(_p2).addScaledVector(_fwdDir, push)
+      .addScaledVector(baseCameraRight, drift[0] * 0.025)
+      .addScaledVector(baseCameraUp, -drift[1] * 0.025);
+    _look.copy(_lookEnd).addScaledVector(_fwdDir, push);
+    fov = entryConfig.arrivalFov + 14 * easeP;
+    coreFade = entryConfig.interiorCoreFade;
+    galaxyBrightness = entryConfig.interiorGalaxyBrightness;
+    interiorOpacity = 1 - smoothstep(clampUnit((p - 0.55) / 0.45));
+    interiorSpeed = entryConfig.interiorDriftSpeed + 34 * easeP;
+    starStreak = entryConfig.starStreakIntensity * Math.sin(Math.PI * p);
+  } else if (p < 0.48) {
+    // Backward exit Phase 1 (About / Home): pull smoothly back out of the spiral arm
+    const windowT = clampUnit(p / 0.48);
+    const exitT = smoothstep(windowT);
+    const approach = 1 - exitT;
+    const inv = 1 - approach;
+    _pos.set(0, 0, 0)
+      .addScaledVector(_p0, inv * inv)
+      .addScaledVector(_p1, 2 * inv * approach)
+      .addScaledVector(_p2, approach * approach)
+      .addScaledVector(baseCameraRight, drift[0] * 0.025 * approach)
+      .addScaledVector(baseCameraUp, -drift[1] * 0.025 * approach);
+    _look.copy(baseCameraTarget).lerp(_lookEnd, approach);
+    fov = entryConfig.arrivalFov + (fov0 - entryConfig.arrivalFov) * exitT;
+    coreFade = 1 - (1 - entryConfig.interiorCoreFade) * approach;
+    galaxyBrightness = 1 - (1 - entryConfig.interiorGalaxyBrightness) * approach;
+    interiorOpacity = approach;
+    interiorSpeed = -entryConfig.interiorDriftSpeed * (1 + 4.5 * Math.sin(Math.PI * windowT));
+    starStreak = 0;
+  } else {
+    // Backward exit Phase 2: recede the emerged galaxy into the starfield vanishing point
+    const recedeT = smoothstep(clampUnit((p - 0.48) / 0.52));
+    const offsetScale = (1 - alignConfig.alignmentDistance) + (1.35 - (1 - alignConfig.alignmentDistance)) * recedeT;
+    _pos.copy(baseCameraTarget).addScaledVector(baseCameraOffset, offsetScale);
+    _look.copy(baseCameraTarget);
+    fov = fov0;
+    coreFade = 1;
+    galaxyBrightness = 1;
+    interiorOpacity = 0;
+    interiorSpeed = 0;
+    starStreak = 0;
+    recedeScale = 0.08 ** recedeT;
+  }
+
+  const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(fov) * 0.5);
+  const pointScale = fullH / (referenceHeight * (tanHalfFov / tanHalfBase));
+
+  return {
+    fov,
+    position: _pos,
+    lookAt: _look,
+    pointScale,
+    coreFade,
+    galaxyBrightness,
+    interiorOpacity,
+    interiorSpeed,
+    starStreak,
+    recedeScale
   };
 }
 

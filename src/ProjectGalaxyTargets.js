@@ -37,7 +37,7 @@ function convexHull(points) {
 
 const projected = new Vector3();
 
-export function projectTargetGeometry(sources, camera, frame) {
+export function projectTargetGeometry(sources, camera, frame, needClip = true) {
   const screenPoints = [];
   for (const { object, points } of sources) {
     for (const point of points) {
@@ -52,15 +52,26 @@ export function projectTargetGeometry(sources, camera, frame) {
   if (screenPoints.length < 3) return null;
   const hull = convexHull(screenPoints);
   if (hull.length < 3) return null;
-  const minX = Math.min(...hull.map(([x]) => x));
-  const minY = Math.min(...hull.map(([, y]) => y));
-  const width = Math.max(...hull.map(([x]) => x)) - minX;
-  const height = Math.max(...hull.map(([, y]) => y)) - minY;
+  let minX = hull[0][0];
+  let maxX = minX;
+  let minY = hull[0][1];
+  let maxY = minY;
+  for (let i = 1; i < hull.length; i++) {
+    const [hx, hy] = hull[i];
+    if (hx < minX) minX = hx;
+    if (hx > maxX) maxX = hx;
+    if (hy < minY) minY = hy;
+    if (hy > maxY) maxY = hy;
+  }
+  const width = maxX - minX;
+  const height = maxY - minY;
   if (width < 1 || height < 1) return null;
   return {
     x: frame.x + minX, y: frame.y + minY, width, height,
-    clip: `polygon(${hull.map(([x, y]) =>
-      `${((x - minX) / width * 100).toFixed(2)}% ${((y - minY) / height * 100).toFixed(2)}%`).join(', ')})`
+    clip: needClip
+      ? `polygon(${hull.map(([x, y]) =>
+        `${((x - minX) / width * 100).toFixed(2)}% ${((y - minY) / height * 100).toFixed(2)}%`).join(', ')})`
+      : null
   };
 }
 
@@ -77,7 +88,12 @@ export function createProjectGalaxyTargets(host, projects, onChange, onSelect, o
   layer.style.setProperty('--project-bracket-opacity', '1');
   const listeners = new AbortController();
   const events = { signal: listeners.signal };
+  const reducedMotion = window?.matchMedia?.('(prefers-reduced-motion: reduce)');
   const targets = new Map();
+  const decodeStates = [];
+  let decodeFrame = 0;
+  let decodeStarted = false;
+  let decodeFinished = false;
   let hovered;
   let focused;
   let selected;
@@ -85,6 +101,81 @@ export function createProjectGalaxyTargets(host, projects, onChange, onSelect, o
   let interactionLocked = false;
   let canReturn = false;
   let lastSelectedId = null;
+  let lastPhase;
+  let lastLabelOpacity;
+  let lastBracketOpacity;
+  let lastInteractionLocked;
+  let lastSnapSelectedId;
+  let lastConfirming;
+
+  function finishDecodeItem(item) {
+    if (item.done) return;
+    item.done = true;
+    item.title.classList.remove('is-decoding');
+    item.decodedEl.textContent = '';
+    item.rawEl.textContent = '';
+  }
+
+  function finishAllDecodes() {
+    if (decodeFrame) {
+      window.cancelAnimationFrame(decodeFrame);
+      decodeFrame = 0;
+    }
+    decodeFinished = true;
+    for (const item of decodeStates) finishDecodeItem(item);
+  }
+
+  function tickDecode(now) {
+    decodeFrame = 0;
+    let remaining = false;
+    for (const item of decodeStates) {
+      if (item.done) continue;
+      const elapsed = now - item.startAt;
+      if (elapsed < 0) {
+        item.decodedEl.textContent = '';
+        item.rawEl.textContent = item.coords;
+        remaining = true;
+        continue;
+      }
+      const progress = Math.min(1, elapsed / Math.max(1, PROJECT_TARGETING.coordinateDecodeMs));
+      if (progress >= 1) {
+        finishDecodeItem(item);
+        continue;
+      }
+      const decodedCount = Math.floor(progress * item.name.length);
+      const rawStart = Math.floor(progress * item.coords.length);
+      item.decodedEl.textContent = item.name.slice(0, decodedCount);
+      item.rawEl.textContent = item.coords.slice(rawStart);
+      remaining = true;
+    }
+    if (remaining && window) {
+      decodeFrame = window.requestAnimationFrame(tickDecode);
+    } else {
+      decodeFinished = true;
+    }
+  }
+
+  function startDecode() {
+    if (decodeStarted || decodeFinished || !decodeStates.length) return;
+    decodeStarted = true;
+    if (reducedMotion?.matches || interactionLocked || !window) {
+      finishAllDecodes();
+      return;
+    }
+    const baseNow = window.performance.now();
+    for (let i = 0; i < decodeStates.length; i++) {
+      const item = decodeStates[i];
+      item.startAt = baseNow + PROJECT_TARGETING.coordinateHoldMs + i * PROJECT_TARGETING.coordinateStaggerMs;
+      item.title.classList.add('is-decoding');
+      item.decodedEl.textContent = '';
+      item.rawEl.textContent = item.coords;
+    }
+    decodeFrame = window.requestAnimationFrame(tickDecode);
+  }
+
+  reducedMotion?.addEventListener?.('change', () => {
+    if (reducedMotion.matches) finishAllDecodes();
+  }, events);
 
   function updateSelection() {
     const next = focused ?? hovered ?? selected;
@@ -125,6 +216,20 @@ export function createProjectGalaxyTargets(host, projects, onChange, onSelect, o
     stack.className = 'project-target__stack';
     stack.textContent = (project.technologies ?? []).join(' · ');
     title.append(name, arrow);
+    let decodeItem = null;
+    if (project.coordinates) {
+      const coordsEl = document.createElement('span');
+      coordsEl.className = 'project-target__coords';
+      coordsEl.setAttribute('aria-hidden', 'true');
+      const decodedEl = document.createElement('span');
+      decodedEl.className = 'project-target__decoded';
+      const rawEl = document.createElement('span');
+      rawEl.className = 'project-target__raw';
+      coordsEl.append(decodedEl, rawEl);
+      title.append(coordsEl);
+      decodeItem = { title, decodedEl, rawEl, name: project.name, coords: project.coordinates, startAt: 0, done: false };
+      decodeStates.push(decodeItem);
+    }
     label.append(title);
     if (stack.textContent) {
       label.append(stack);
@@ -137,6 +242,7 @@ export function createProjectGalaxyTargets(host, projects, onChange, onSelect, o
     targets.set(project.id, { button, hit, label, corners });
     button.addEventListener('pointerenter', event => {
       if (interactionLocked || event.pointerType === 'touch') return;
+      if (decodeItem) finishDecodeItem(decodeItem);
       hovered = project.id;
       updateSelection();
     }, events);
@@ -147,6 +253,7 @@ export function createProjectGalaxyTargets(host, projects, onChange, onSelect, o
     }, events);
     button.addEventListener('focus', () => {
       if (interactionLocked) return;
+      if (decodeItem) finishDecodeItem(decodeItem);
       if (button.matches(':focus-visible')) focused = project.id;
       updateSelection();
     }, events);
@@ -178,42 +285,65 @@ export function createProjectGalaxyTargets(host, projects, onChange, onSelect, o
       const wasLocked = interactionLocked;
       interactionLocked = snapshot.interactionLocked;
       canReturn = snapshot.phase === 'flight';
-      layer.dataset.alignment = snapshot.phase;
-      layer.style.setProperty('--project-label-opacity', snapshot.labelOpacity.toFixed(4));
-      layer.style.setProperty('--project-bracket-opacity', snapshot.bracketOpacity.toFixed(4));
 
-      if (snapshot.interactionLocked) {
-        hovered = undefined;
-        focused = undefined;
-        selected = snapshot.selectedId;
-        if (snapshot.selectedId) lastSelectedId = snapshot.selectedId;
-        for (const [id, { button }] of targets) {
-          button.tabIndex = -1;
-          button.toggleAttribute('data-confirming', snapshot.confirming && id === snapshot.selectedId);
-          button.toggleAttribute('data-locked-target', id === snapshot.selectedId);
-        }
-        updateSelection();
-      } else {
-        for (const [, { button }] of targets) {
-          button.removeAttribute('tabindex');
-          button.removeAttribute('data-confirming');
-          button.removeAttribute('data-locked-target');
-        }
-        if (wasLocked) {
-          const restoreFocus = (document.activeElement === document.body || document.activeElement?.id === 'page-content') && lastSelectedId;
-          selected = undefined;
+      if (snapshot.phase !== lastPhase) {
+        lastPhase = snapshot.phase;
+        layer.dataset.alignment = snapshot.phase;
+      }
+
+      const labelOp = snapshot.labelOpacity.toFixed(4);
+      if (labelOp !== lastLabelOpacity) {
+        lastLabelOpacity = labelOp;
+        layer.style.setProperty('--project-label-opacity', labelOp);
+      }
+
+      const bracketOp = snapshot.bracketOpacity.toFixed(4);
+      if (bracketOp !== lastBracketOpacity) {
+        lastBracketOpacity = bracketOp;
+        layer.style.setProperty('--project-bracket-opacity', bracketOp);
+      }
+
+      if (snapshot.interactionLocked !== lastInteractionLocked ||
+          snapshot.selectedId !== lastSnapSelectedId ||
+          snapshot.confirming !== lastConfirming) {
+        lastInteractionLocked = snapshot.interactionLocked;
+        lastSnapSelectedId = snapshot.selectedId;
+        lastConfirming = snapshot.confirming;
+
+        if (snapshot.interactionLocked) {
+          finishAllDecodes();
+          hovered = undefined;
+          focused = undefined;
+          selected = snapshot.selectedId;
+          if (snapshot.selectedId) lastSelectedId = snapshot.selectedId;
+          for (const [id, { button }] of targets) {
+            button.tabIndex = -1;
+            button.toggleAttribute('data-confirming', snapshot.confirming && id === snapshot.selectedId);
+            button.toggleAttribute('data-locked-target', id === snapshot.selectedId);
+          }
           updateSelection();
-          if (restoreFocus) {
-            targets.get(lastSelectedId)?.button.focus({ preventScroll: true });
+        } else {
+          for (const [, { button }] of targets) {
+            button.removeAttribute('tabindex');
+            button.removeAttribute('data-confirming');
+            button.removeAttribute('data-locked-target');
+          }
+          if (wasLocked) {
+            const restoreFocus = (document.activeElement === document.body || document.activeElement?.id === 'page-content') && lastSelectedId;
+            selected = undefined;
+            updateSelection();
+            if (restoreFocus) {
+              targets.get(lastSelectedId)?.button.focus({ preventScroll: true });
+            }
           }
         }
       }
-
     },
-    position(id, bounds, viewportWidth, viewportHeight) {
+    position(id, bounds, viewportWidth, viewportHeight, updateClip = true) {
       const { button, hit, label, corners } = targets.get(id);
       button.hidden = !bounds;
       if (!bounds) return;
+      startDecode();
       const { x, y, width, height, clip } = bounds;
       for (const box of [hit, corners]) {
         box.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px)`;
@@ -222,12 +352,16 @@ export function createProjectGalaxyTargets(host, projects, onChange, onSelect, o
       }
       const travel = PROJECT_TARGETING.bracketTravelPx * 2;
       corners.style.setProperty('--project-bracket-scale', `scale(${1 + travel / width}, ${1 + travel / height})`);
-      hit.style.clipPath = clip;
+      if (updateClip && clip) hit.style.clipPath = clip;
       const labelX = Math.max(84, Math.min(viewportWidth - 84, x + width / 2));
-      label.style.left = `${labelX.toFixed(2)}px`;
-      label.style.top = `${Math.min(viewportHeight - 62, y + height + 8).toFixed(2)}px`;
+      const labelY = Math.min(viewportHeight - 62, y + height + 8);
+      label.style.transform = `translate(${labelX.toFixed(2)}px, ${labelY.toFixed(2)}px) translateX(-50%)`;
     },
     dispose() {
+      if (decodeFrame) {
+        window?.cancelAnimationFrame(decodeFrame);
+        decodeFrame = 0;
+      }
       listeners.abort();
       layer.remove();
     }

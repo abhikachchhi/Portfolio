@@ -61,8 +61,6 @@
   border-top: 0;
 }
 
-.shell:has(.home) .footer-name { display: none; }
-
 .shell:has(.home) .home-location {
   display: grid;
   margin-inline-start: auto;

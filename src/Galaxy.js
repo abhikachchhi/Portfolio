@@ -562,6 +562,7 @@ function mountGalaxy(container, {
   let pixelRatio = 1;
   let nebulaLayer;
   let nebulaFailed = false;
+  let nebulaWarmed = false;
   let constellationLayer;
   let constellationFailed = false;
   let voyagerLayer;
@@ -575,9 +576,20 @@ function mountGalaxy(container, {
   let projectArrival;
   let projectFlightSpeed = 0;
   let projectStarStreak = 0;
-  let lastProjectWarmup = 0;
+  let lastIdleWarmup = 0;
   let videoVisible = false;
   let contextLost = false;
+  const shellEl = document.querySelector('.shell');
+  const headerEl = document.querySelector('.site-header');
+  let cachedHeaderHeight = 0;
+
+  const restoreRawTextures = () => {
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, rays?.texture ?? null);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, videoBackground?.texture ?? null);
+    gl.activeTexture(gl.TEXTURE0);
+  };
 
   const syncVideoPlayback = () => {
     videoBackground?.syncPlayback(motionPreference.matches || !videoVisible || contextLost);
@@ -620,41 +632,6 @@ function mountGalaxy(container, {
     if (!neededNow) {
       projectGalaxies?.suspend();
       projectArrival = undefined;
-      if (!transition.inProgress && !reducedMotion && introController.canPreloadSecondary() && !projectsFailed &&
-          (environment.nebula || environment.blackHole || environment.constellation || environment.voyager)) {
-        if (!projectModule) {
-          projectImport ??= import('./ProjectGalaxies.js').then(module => {
-            projectModule = module;
-            wake();
-          }).catch(error => {
-            console.warn('Projects galaxies could not load', error);
-          });
-        } else if (!projectGalaxies?.ready() && performance.now() - lastProjectWarmup >= 150) {
-          lastProjectWarmup = performance.now();
-          const textures = [gl.TEXTURE0, gl.TEXTURE1].map(unit => {
-            gl.activeTexture(unit);
-            return gl.getParameter(gl.TEXTURE_BINDING_2D);
-          });
-          try {
-            projectGalaxies ??= projectModule.createProjectGalaxyLayer(gl, document.querySelector('.shell'), wake, completeProjectArrival);
-            projectGalaxies.warmup({
-              width: viewportWidth,
-              height: viewportHeight,
-              headerHeight: Math.min(viewportHeight, document.querySelector('.site-header')?.offsetHeight ?? 0)
-            });
-          } catch (error) {
-            projectGalaxies?.suspend();
-            projectsFailed = true;
-            console.warn('Projects galaxies could not warm up', error);
-          } finally {
-            textures.forEach((texture, index) => {
-              gl.activeTexture(gl.TEXTURE0 + index);
-              gl.bindTexture(gl.TEXTURE_2D, texture);
-            });
-            gl.activeTexture(gl.TEXTURE0);
-          }
-        }
-      }
       return;
     }
     const isSkippedLandmark = isTransitioning && !environment.projectGalaxies && !destination.projectGalaxies;
@@ -664,15 +641,30 @@ function mountGalaxy(container, {
         projectModule = module;
         wake();
       }).catch(error => {
+        projectsFailed = true;
         console.warn('Projects galaxies could not load', error);
       });
       return;
     }
     if (projectsFailed) return;
 
+    const leavingDetailId = isTransitioning ? environmentForRoute(transition.sourceRoute).projectId : undefined;
+    let detailDeparture = null;
     let reveal;
     let scale;
-    if (pose) {
+    if (leavingDetailId && cosmic?.active) {
+      projectArrival = undefined;
+      const destIdx = indexOfRoute(transition.destinationRoute);
+      const direction = destIdx > 2 ? 1 : -1;
+      const progress = direction > 0
+        ? clamp((cosmic.worldPos - 2) / 0.85, 0, 1)
+        : clamp((2 - cosmic.worldPos) / 0.82, 0, 1);
+      detailDeparture = { id: leavingDetailId, direction, progress };
+      reveal = direction > 0
+        ? pose.opacity * transition.controls.sceneVisibility
+        : (1 - smoothstep(clamp((progress - 0.58) / 0.42, 0, 1))) * transition.controls.sceneVisibility;
+      scale = 1;
+    } else if (pose) {
       projectArrival = undefined;
       reveal = pose.opacity * transition.controls.sceneVisibility;
       scale = pose.scale;
@@ -684,20 +676,18 @@ function mountGalaxy(container, {
     if (reveal <= 0.002) return;
 
     // Three.js renders into the shared context. Keep the raw renderer's video and ray-table bindings.
-    const textures = [gl.TEXTURE0, gl.TEXTURE1].map(unit => {
-      gl.activeTexture(unit);
-      return gl.getParameter(gl.TEXTURE_BINDING_2D);
-    });
     try {
-      projectGalaxies ??= projectModule.createProjectGalaxyLayer(gl, document.querySelector('.shell'), wake, completeProjectArrival);
+      projectGalaxies ??= projectModule.createProjectGalaxyLayer(gl, shellEl, wake, completeProjectArrival);
       projectGalaxies.render({
         width: viewportWidth, height: viewportHeight,
-        headerHeight: Math.min(viewportHeight, document.querySelector('.site-header')?.offsetHeight ?? 0),
+        headerHeight: cachedHeaderHeight,
         elapsed, opacity: reveal, reducedMotion, scale, anchor,
         detailId: environment.projectId,
+        detailDeparture,
         showTargets: Boolean(environment.projectGalaxies && !environment.projectId && !transition.inProgress &&
           (projectArrival === undefined || projectArrival === 1)),
         allowWarmup: transition.phase !== 'departing',
+        isTransitioning,
         drift,
         mouseX: pointer.x * 2 - 1, mouseY: pointer.y * 2 - 1
       });
@@ -706,11 +696,7 @@ function mountGalaxy(container, {
       projectsFailed = true;
       console.warn('Projects galaxies could not render', error);
     } finally {
-      textures.forEach((texture, index) => {
-        gl.activeTexture(gl.TEXTURE0 + index);
-        gl.bindTexture(gl.TEXTURE_2D, texture);
-      });
-      gl.activeTexture(gl.TEXTURE0);
+      restoreRawTextures();
     }
   };
 
@@ -722,9 +708,7 @@ function mountGalaxy(container, {
       : null;
     const passesConstellation = isTransitioning && cosmic && cosmic.minPos <= 3 && cosmic.maxPos >= 3;
     if (!environment.constellation && !pose?.visible && !passesConstellation) {
-      constellationLayer?.dispose();
-      constellationLayer = undefined;
-      constellationFailed = false;
+      constellationLayer?.suspend();
       return;
     }
     if (constellationFailed) return;
@@ -733,11 +717,11 @@ function mountGalaxy(container, {
     const transitionScale = pose ? pose.scale : 1;
     if (renderOpacity <= 0.002) return;
     try {
-      constellationLayer ??= createConstellationLayer(gl, undefined, document.querySelector('.shell'), wake);
+      constellationLayer ??= createConstellationLayer(gl, undefined, shellEl, wake);
       constellationLayer.render({
         width: viewportWidth,
         height: viewportHeight,
-        headerHeight: Math.min(viewportHeight, document.querySelector('.site-header')?.offsetHeight ?? 0),
+        headerHeight: cachedHeaderHeight,
         elapsed,
         opacity: renderOpacity,
         drift: view.drift,
@@ -765,33 +749,14 @@ function mountGalaxy(container, {
       : null;
     const neededNow = environment.voyager || (isTransitioning ? Boolean(pose?.visible) : Boolean(destination.voyager));
 
-    if (!neededNow) {
-      if (!transition.inProgress && !reducedMotion && introController.canPreloadSecondary() && !voyagerFailed &&
-          (environment.constellation || environment.blackHole || environment.nebula ||
-            (environment.projectGalaxies && projectGalaxies?.ready()))) {
-        voyagerImport ??= import('./Voyager.js').then(module => {
-          voyagerModule = module;
-          wake();
-        }).catch(error => {
-          console.warn('Voyager 1 module could not load', error);
-        });
-        if (voyagerModule && !voyagerLayer) {
-          try {
-            voyagerLayer = voyagerModule.createVoyagerLayer(gl, wake);
-          } catch (error) {
-            voyagerFailed = true;
-            console.warn('Voyager 1 could not initialize', error);
-          }
-        }
-      }
-      return;
-    }
+    if (!neededNow) return;
 
     if (!voyagerModule) {
       voyagerImport ??= import('./Voyager.js').then(module => {
         voyagerModule = module;
         wake();
       }).catch(error => {
+        voyagerFailed = true;
         console.warn('Voyager 1 module could not load', error);
       });
       return;
@@ -802,10 +767,6 @@ function mountGalaxy(container, {
     const scale = pose ? pose.scale : 1;
     if (opacity <= 0.002) return;
 
-    const textures = [gl.TEXTURE0, gl.TEXTURE1].map(unit => {
-      gl.activeTexture(unit);
-      return gl.getParameter(gl.TEXTURE_BINDING_2D);
-    });
     try {
       voyagerLayer ??= voyagerModule.createVoyagerLayer(gl, wake);
       voyagerLayer.render({
@@ -824,11 +785,119 @@ function mountGalaxy(container, {
       voyagerFailed = true;
       console.warn('Voyager 1 could not render', error);
     } finally {
-      textures.forEach((texture, index) => {
-        gl.activeTexture(gl.TEXTURE0 + index);
-        gl.bindTexture(gl.TEXTURE_2D, texture);
-      });
-      gl.activeTexture(gl.TEXTURE0);
+      restoreRawTextures();
+    }
+  };
+
+  const needsIdleWarmup = () => {
+    if (motionPreference.matches || !introController.canPreloadSecondary()) return false;
+    if (!constellationLayer && !constellationFailed) return true;
+    if ((!nebulaLayer || !nebulaWarmed) && !nebulaFailed) return true;
+    if (!projectsFailed && (!projectGalaxies || !projectGalaxies.ready())) return true;
+    if (!voyagerFailed && (!voyagerLayer || (voyagerLayer.ready() && !voyagerLayer.warmed()))) return true;
+    return false;
+  };
+
+  const stepIdleWarmup = (transition, view, elapsed) => {
+    if (transition.inProgress || !needsIdleWarmup()) return;
+    const now = performance.now();
+    if (now - lastIdleWarmup < 200) return;
+    lastIdleWarmup = now;
+
+    if (!constellationLayer && !constellationFailed) {
+      try {
+        constellationLayer = createConstellationLayer(gl, undefined, shellEl, wake);
+      } catch (error) {
+        constellationFailed = true;
+        console.warn('Experience constellation could not warm up', error);
+      }
+      return;
+    }
+
+    if ((!nebulaLayer || !nebulaWarmed) && !nebulaFailed) {
+      try {
+        nebulaLayer ??= createNebulaLayer(gl);
+        nebulaLayer.render({
+          width: viewportWidth,
+          height: viewportHeight,
+          dpr: window.devicePixelRatio || 1,
+          elapsed,
+          mouseX: pointer.x * 2 - 1,
+          mouseY: pointer.y * 2 - 1,
+          reducedMotion: motionPreference.matches,
+          anchor: view.focal,
+          scale: 1,
+          cameraOffset: 0
+        });
+        nebulaWarmed = true;
+      } catch (error) {
+        nebulaLayer?.dispose();
+        nebulaLayer = undefined;
+        nebulaWarmed = false;
+        nebulaFailed = true;
+        console.warn('About nebula could not warm up', error);
+      } finally {
+        restoreRawTextures();
+      }
+      return;
+    }
+
+    if (!projectsFailed && (!projectGalaxies || !projectGalaxies.ready())) {
+      if (!projectModule) {
+        projectImport ??= import('./ProjectGalaxies.js').then(module => {
+          projectModule = module;
+          wake();
+        }).catch(error => {
+          projectsFailed = true;
+          console.warn('Projects galaxies could not load', error);
+        });
+      } else {
+        try {
+          projectGalaxies ??= projectModule.createProjectGalaxyLayer(gl, shellEl, wake, completeProjectArrival);
+          projectGalaxies.warmup({
+            width: viewportWidth,
+            height: viewportHeight,
+            headerHeight: cachedHeaderHeight
+          });
+        } catch (error) {
+          projectGalaxies?.suspend();
+          projectsFailed = true;
+          console.warn('Projects galaxies could not warm up', error);
+        } finally {
+          restoreRawTextures();
+        }
+      }
+      return;
+    }
+
+    if (!voyagerFailed && (!voyagerLayer || (voyagerLayer.ready() && !voyagerLayer.warmed()))) {
+      if (!voyagerModule) {
+        voyagerImport ??= import('./Voyager.js').then(module => {
+          voyagerModule = module;
+          wake();
+        }).catch(error => {
+          voyagerFailed = true;
+          console.warn('Voyager 1 module could not load', error);
+        });
+      } else if (!voyagerLayer) {
+        try {
+          voyagerLayer = voyagerModule.createVoyagerLayer(gl, wake);
+        } catch (error) {
+          voyagerFailed = true;
+          console.warn('Voyager 1 could not initialize', error);
+        } finally {
+          restoreRawTextures();
+        }
+      } else if (voyagerLayer.ready() && !voyagerLayer.warmed()) {
+        try {
+          voyagerLayer.warmup(viewportWidth, viewportHeight);
+        } catch (error) {
+          voyagerFailed = true;
+          console.warn('Voyager 1 could not warm up', error);
+        } finally {
+          restoreRawTextures();
+        }
+      }
     }
   };
 
@@ -842,8 +911,10 @@ function mountGalaxy(container, {
       syncVideoPlayback();
     }
     const destination = environmentForRoute(transition.destinationRoute);
+    const sourceEnv = transition.inProgress ? environmentForRoute(transition.sourceRoute) : environment;
     const renderRatio = (environment.projectGalaxies || environment.constellation || environment.voyager ||
-        destination.projectGalaxies || destination.constellation || destination.voyager)
+        destination.projectGalaxies || destination.constellation || destination.voyager ||
+        sourceEnv.projectGalaxies || sourceEnv.constellation || sourceEnv.voyager)
       ? Math.min(settings.dpr || window.devicePixelRatio || 1, 2)
       : pixelRatio;
     sizeCanvas(renderRatio);
@@ -866,38 +937,32 @@ function mountGalaxy(container, {
     const cosmic = (transition.inProgress && !motionPreference.matches)
       ? sampleCosmicPosition(transition, srcIdx, destIdx)
       : null;
-    const passesNebula = Boolean(cosmic && cosmic.minPos <= 1 && cosmic.maxPos >= 1);
     const nebulaMotion = cosmic
       ? (cosmic.active ? sampleLandmarkNebula(cosmic.worldPos) : { visible: false, opacity: 0, scale: 0.04, cameraOffset: 0 })
-      : sampleNebulaTransition(transition, 0, motionPreference.matches);
+      : environment.nebula
+        ? sampleNebulaTransition(transition, 0, motionPreference.matches)
+        : { visible: false, opacity: 0, scale: 1, cameraOffset: 0 };
     let nebulaView;
-    if (!environment.nebula && !nebulaMotion.visible && !passesNebula) {
-      nebulaLayer?.dispose();
-      nebulaLayer = undefined;
-      nebulaFailed = false;
-    } else if (!nebulaFailed) {
+    if ((environment.nebula || nebulaMotion.opacity > 0.002) && !nebulaFailed) {
       try {
-        const warmup = !nebulaLayer && nebulaMotion.opacity === 0;
         nebulaLayer ??= createNebulaLayer(gl);
-        if (warmup || nebulaMotion.opacity > 0) {
-          // Prime the offscreen passes while the outgoing scene still covers the nebula.
-          const resolution = warmup ? Math.min(1, 128 / Math.max(viewportWidth, viewportHeight)) : 1;
-          nebulaView = nebulaLayer.render({
-            width: viewportWidth * resolution,
-            height: viewportHeight * resolution,
-            dpr: warmup ? 1 : window.devicePixelRatio || 1,
-            elapsed,
-            mouseX: pointer.x * 2 - 1,
-            mouseY: pointer.y * 2 - 1,
-            reducedMotion: motionPreference.matches,
-            anchor: view.focal,
-            scale: nebulaMotion.scale,
-            cameraOffset: nebulaMotion.cameraOffset
-          });
-        }
+        nebulaView = nebulaLayer.render({
+          width: viewportWidth,
+          height: viewportHeight,
+          dpr: window.devicePixelRatio || 1,
+          elapsed,
+          mouseX: pointer.x * 2 - 1,
+          mouseY: pointer.y * 2 - 1,
+          reducedMotion: motionPreference.matches,
+          anchor: view.focal,
+          scale: nebulaMotion.scale,
+          cameraOffset: nebulaMotion.cameraOffset
+        });
+        nebulaWarmed = true;
       } catch (error) {
         nebulaLayer?.dispose();
         nebulaLayer = undefined;
+        nebulaWarmed = false;
         nebulaFailed = true;
         console.warn('About nebula could not render', error);
       }
@@ -911,7 +976,7 @@ function mountGalaxy(container, {
     let { roll } = view;
     let skyPanX = 0;
     let skyPanY = 0;
-    const headerHeight = Math.min(viewportHeight, document.querySelector('.site-header')?.offsetHeight ?? 0);
+    const headerHeight = cachedHeaderHeight;
     if (environment.projectGalaxies && !transition.inProgress && projectGalaxies?.stepAlignment) {
       const { starfieldSync } = projectGalaxies.stepAlignment({
         width: viewportWidth, height: viewportHeight, headerHeight, elapsed,
@@ -980,7 +1045,7 @@ function mountGalaxy(container, {
     gl.uniform1f(u.uOpacity, s.opacity);
     gl.uniform1f(u.uHoleVisibility, controls.blackHoleVisibility * (intro.active ? intro.blackHoleVisibility : 1));
     gl.uniform3f(u.uCrossing, controls.crossingDistortion, controls.peripheralLightStretch, controls.sceneVisibility);
-    if (nebulaLayer) nebulaLayer.composite(u, nebulaMotion.opacity);
+    if (nebulaLayer && nebulaMotion.opacity > 0.002) nebulaLayer.composite(u, nebulaMotion.opacity);
     else gl.uniform1f(u.uNebulaOpacity, 0);
     state.skipApproach ||= motionPreference.matches;
     const config = TRANSITION_CONFIG.blackHoleEntry;
@@ -1014,6 +1079,8 @@ function mountGalaxy(container, {
     } else if (initialRoute === '/contact' && (voyagerModule || voyagerFailed)) {
       introController.markEnvironmentReady('/contact');
     }
+
+    stepIdleWarmup(transition, view, elapsed);
   };
 
   const frame = now => {
@@ -1046,7 +1113,7 @@ function mountGalaxy(container, {
     const flight = (s.starSpeed / 10) * (s.reverse ? -1 : 1) * controls.starFlightDirection * cruise;
     state.time += dt * motion * cruise;
     state.diskTime += elapsed * motion;
-    const flightDt = transition.inProgress ? elapsed : dt;
+    const flightDt = dt;
     state.gloss += flightDt * flight * motion;
     state.depth += flightDt * flight * s.speed * motion * (1 + boost * 14 + projectFlightSpeed * 12);
     state.angle += dt * s.rotationSpeed * motion * cruise;
@@ -1071,10 +1138,7 @@ function mountGalaxy(container, {
     const busy = motion > 0 || state.boost > 0 || state.active !== target || intro.active ||
       transition.inProgress || (!projectsFailed && environmentForRoute(transition.currentRoute).projectGalaxies &&
         projectGalaxies && !projectGalaxies.ready()) ||
-      (!projectsFailed && !reduce && !transition.inProgress && introController.canPreloadSecondary() &&
-        (environmentForRoute(transition.currentRoute).nebula || environmentForRoute(transition.currentRoute).blackHole ||
-          environmentForRoute(transition.currentRoute).constellation || environmentForRoute(transition.currentRoute).voyager) &&
-        projectModule && (!projectGalaxies || !projectGalaxies.ready())) ||
+      needsIdleWarmup() ||
       Boolean(projectGalaxies?.isAnimating?.()) ||
       Boolean(constellationLayer?.isAnimating?.()) ||
       Boolean(voyagerLayer?.isAnimating?.());
@@ -1090,6 +1154,7 @@ function mountGalaxy(container, {
     const s = settings;
     viewportWidth = Math.max(1, container.clientWidth);
     viewportHeight = Math.max(1, container.clientHeight);
+    cachedHeaderHeight = Math.min(viewportHeight, headerEl?.offsetHeight ?? 0);
     const pixelBudget = compactViewport.matches ? BLACK_HOLE_OPTIONS.mobilePixelBudget : BLACK_HOLE_OPTIONS.desktopPixelBudget;
     const budgetRatio = Math.sqrt(pixelBudget / (viewportWidth * viewportHeight));
     pixelRatio = Math.min(s.dpr || window.devicePixelRatio || 1, 2, budgetRatio);
@@ -1146,6 +1211,7 @@ function mountGalaxy(container, {
 
   const resizeObserver = new ResizeObserver(resize);
   resizeObserver.observe(container);
+  if (headerEl) resizeObserver.observe(headerEl);
   const intersection = new IntersectionObserver(entries => {
     visible = entries.some(entry => entry.isIntersecting);
     if (visible) {
@@ -1193,6 +1259,7 @@ function mountGalaxy(container, {
     contextLost = true;
     nebulaLayer?.dispose();
     nebulaLayer = undefined;
+    nebulaWarmed = false;
     constellationLayer?.dispose();
     constellationLayer = undefined;
     voyagerLayer?.dispose();

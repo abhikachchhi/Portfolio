@@ -78,12 +78,7 @@ export function createContactPage() {
     dest.textContent = contact.value;
     text.append(name, dest);
 
-    const arrow = document.createElement('span');
-    arrow.className = 'contact-row__arrow';
-    arrow.setAttribute('aria-hidden', 'true');
-    arrow.textContent = '↗';
-
-    link.append(icon, text, arrow);
+    link.append(icon, text);
 
     link.addEventListener('pointerenter', event => {
       if (event.pointerType !== 'touch') emitSignal(contact.id);

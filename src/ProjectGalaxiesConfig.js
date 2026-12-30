@@ -18,7 +18,10 @@ export const PROJECT_TARGETING = {
   bracketPaddingPx: 6,
   metadataShiftPx: 4,
   selectedBrightness: 1.05,
-  unselectedOpacity: 0.76
+  unselectedOpacity: 0.76,
+  coordinateHoldMs: 520,
+  coordinateDecodeMs: 620,
+  coordinateStaggerMs: 140
 };
 
 export const PROJECT_ALIGNMENT = {
@@ -43,7 +46,7 @@ export const PROJECT_GALAXY_ENTRY = {
   entryMs: 500,
   decelerationMs: 450,
   phaseOverlap: 0.25,          // Overlap fraction between consecutive phases for uninterrupted motion
-  returnDurationMs: 850,       // Smooth return flight back to galactic overview
+  returnDurationMs: 1450,      // Smooth return flight back to galactic overview
   travelDistance: 0.84,        // Fraction of base camera distance traveled into the galaxy
   trajectory: {
     lateralOffset: 0.28,       // Off-core horizontal curve (fraction of galaxy radius) to avoid blinding core

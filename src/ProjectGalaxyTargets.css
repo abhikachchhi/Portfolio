@@ -52,12 +52,13 @@
 
 .project-target__label {
   position: absolute;
+  top: 0;
+  left: 0;
   display: inline-grid;
   justify-items: center;
   gap: 3px;
   max-width: min(12rem, 50vw);
   padding: 4px 6px;
-  transform: translateX(-50%);
   line-height: 1.25;
   text-align: center;
   opacity: var(--project-label-opacity, 1);
@@ -68,10 +69,52 @@
   --target-highlight-block-inset: -2px;
   --target-highlight-inline-inset: -4px;
   --target-duration: var(--project-target-duration);
+  position: relative;
   font-family: var(--font-body);
   font-size: var(--font-size-small);
   font-weight: var(--font-weight-medium);
   letter-spacing: 0.055em;
+}
+
+.project-target__coords {
+  display: none;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  white-space: pre;
+  pointer-events: none;
+  line-height: 1.25;
+}
+
+.project-target__title.is-decoding {
+  --target-highlight: transparent;
+}
+
+.project-target__title.is-decoding > [id^='project-name-'] {
+  opacity: 0;
+}
+
+.project-target__title.is-decoding .project-target__coords {
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.project-target__decoded {
+  color: var(--color-text-primary);
+  font-family: var(--font-body);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0.055em;
+}
+
+.project-target__raw {
+  color: var(--color-accent);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-label);
+  font-weight: var(--font-weight-regular);
+  letter-spacing: 0.06em;
+  opacity: 0.88;
 }
 
 .project-target__arrow, .project-target__stack {

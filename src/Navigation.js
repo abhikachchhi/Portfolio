@@ -107,7 +107,9 @@ function showNavigationFrame(state) {
     const { opacity, transform, inert, focus, source, arrivalFocused } = presentation;
     presentation = undefined;
     shell.style.opacity = opacity;
+    shell.style.willChange = '';
     page.style.transform = transform;
+    page.style.willChange = '';
     shell.toggleAttribute('inert', inert);
     if (document.hidden || inert) return;
     if (source !== currentRoute && !arrivalFocused) page.focus({ preventScroll: true });
@@ -126,6 +128,8 @@ function showNavigationFrame(state) {
   const opacity = state.controls.foregroundOpacity;
   const arriving = state.phase === 'arriving';
   const revealed = arriving && opacity > 0;
+  shell.style.willChange = 'opacity';
+  page.style.willChange = 'transform';
   shell.style.opacity = opacity;
   shell.toggleAttribute('inert', presentation.inert || !revealed);
   if (arriving) {
@@ -166,7 +170,7 @@ export function navigateWithTransition(destination) {
     routeDistance: Math.abs(routeDelta),
     departureDuration: isNebulaToProjects(currentRoute?.path, route.path)
       ? PROJECT_FLIGHT.nebulaDepartureMs
-      : isProjectsToNebula(currentRoute?.path, route.path)
+      : (isProjectsToNebula(currentRoute?.path, route.path) || currentRoute?.project)
         ? PROJECT_FLIGHT.galaxyDepartureMs
         : undefined,
     prepare: signal => route.load ? route.load({ signal }) : buildRouteShell(route),
