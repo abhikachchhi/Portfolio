@@ -123,17 +123,27 @@ function showNavigationFrame(state) {
     inert: shell.hasAttribute('inert'),
     focus: document.activeElement,
     source: currentRoute,
-    arrivalFocused: false
+    arrivalFocused: false,
+    lastOpacity: '',
+    lastTransform: ''
   };
   const opacity = state.controls.foregroundOpacity;
+  const opacityStr = String(opacity);
   const arriving = state.phase === 'arriving';
   const revealed = arriving && opacity > 0;
   shell.style.willChange = 'opacity';
   page.style.willChange = 'transform';
-  shell.style.opacity = opacity;
+  if (opacityStr !== presentation.lastOpacity) {
+    presentation.lastOpacity = opacityStr;
+    shell.style.opacity = opacityStr;
+  }
   shell.toggleAttribute('inert', presentation.inert || !revealed);
   if (arriving) {
-    page.style.transform = `translateY(${(1 - opacity) * TRANSITION_CONFIG.navigation.foregroundOffset}px)`;
+    const transformStr = `translate3d(0, ${((1 - opacity) * TRANSITION_CONFIG.navigation.foregroundOffset).toFixed(2)}px, 0)`;
+    if (transformStr !== presentation.lastTransform) {
+      presentation.lastTransform = transformStr;
+      page.style.transform = transformStr;
+    }
   }
   if (revealed && !presentation.inert && !presentation.arrivalFocused) {
     presentation.arrivalFocused = true;
@@ -188,6 +198,9 @@ export function navigateWithTransition(destination) {
 }
 
 document.addEventListener('click', event => {
+  if (menuIsOpen() && !header.contains(event.target)) {
+    setMenu(false);
+  }
   const link = event.target.closest?.('a[href]');
   if (!link || (link.target && link.target.toLowerCase() !== '_self') || link.hasAttribute('download') ||
       link.classList.contains('resume-link') || event.defaultPrevented ||
@@ -255,8 +268,14 @@ if (initialRoute === homeRoute) currentRoute = initialRoute;
 else renderRoute(initialRoute);
 routeTransition.cancel(initialRoute.path);
 
+function hasSelectedExperience() {
+  if (shell.classList.contains('is-experience-focused')) return true;
+  const focusPhase = shell.querySelector('.constellation-targets')?.dataset.focus;
+  return Boolean(focusPhase && focusPhase !== 'overview');
+}
+
 installScrollNavigation({
-  isEnabled: () => !currentRoute?.project,
+  isEnabled: () => !currentRoute?.project && !hasSelectedExperience(),
   isBlocked: () => menuIsOpen() || routeTransition.getState().inProgress,
   step(direction) {
     const neighbor = routes[routes.indexOf(currentRoute) + direction];

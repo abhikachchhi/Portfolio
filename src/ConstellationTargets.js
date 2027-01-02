@@ -46,6 +46,12 @@ export function createConstellationTargets(host, experiences, onChange, onSelect
   let lastSelectedId = null;
   let detailVisible = false;
   let syncingHash = false;
+  let lastPhase;
+  let lastLabelOpacity;
+  let lastBracketOpacity;
+  let lastInteractionLocked;
+  let lastSnapSelectedId;
+  let lastConfirming;
 
   const detail = createExperienceDetail(host, experiences, {
     onBack: () => onReturn?.(),
@@ -177,32 +183,54 @@ export function createConstellationTargets(host, experiences, onChange, onSelect
       const wasLocked = interactionLocked;
       interactionLocked = snapshot.interactionLocked;
       canReturn = snapshot.interactionLocked && snapshot.phase !== 'returning';
-      layer.dataset.focus = snapshot.phase;
-      layer.style.setProperty('--constellation-label-opacity', snapshot.labelOpacity.toFixed(4));
-      layer.style.setProperty('--constellation-bracket-opacity', snapshot.bracketOpacity.toFixed(4));
 
-      if (snapshot.interactionLocked) {
-        hovered = undefined;
-        focused = undefined;
-        selected = snapshot.selectedId;
-        if (snapshot.selectedId) lastSelectedId = snapshot.selectedId;
-        for (const [id, { button }] of targets) {
-          button.tabIndex = -1;
-          button.toggleAttribute('data-confirming', snapshot.confirming && id === snapshot.selectedId);
-          button.toggleAttribute('data-focused-star', id === snapshot.selectedId);
-        }
-        updateSelection();
-      } else {
-        for (const [, { button }] of targets) {
-          button.removeAttribute('tabindex');
-          button.removeAttribute('data-confirming');
-          button.removeAttribute('data-focused-star');
-        }
-        if (wasLocked) {
-          const restoreFocus = lastSelectedId && (detail.contains(document.activeElement) || document.activeElement === document.body);
-          selected = undefined;
+      if (snapshot.phase !== lastPhase) {
+        lastPhase = snapshot.phase;
+        layer.dataset.focus = snapshot.phase;
+      }
+
+      const labelOp = snapshot.labelOpacity.toFixed(3);
+      if (labelOp !== lastLabelOpacity) {
+        lastLabelOpacity = labelOp;
+        layer.style.setProperty('--constellation-label-opacity', labelOp);
+      }
+
+      const bracketOp = snapshot.bracketOpacity.toFixed(3);
+      if (bracketOp !== lastBracketOpacity) {
+        lastBracketOpacity = bracketOp;
+        layer.style.setProperty('--constellation-bracket-opacity', bracketOp);
+      }
+
+      if (snapshot.interactionLocked !== lastInteractionLocked ||
+          snapshot.selectedId !== lastSnapSelectedId ||
+          snapshot.confirming !== lastConfirming) {
+        lastInteractionLocked = snapshot.interactionLocked;
+        lastSnapSelectedId = snapshot.selectedId;
+        lastConfirming = snapshot.confirming;
+
+        if (snapshot.interactionLocked) {
+          hovered = undefined;
+          focused = undefined;
+          selected = snapshot.selectedId;
+          if (snapshot.selectedId) lastSelectedId = snapshot.selectedId;
+          for (const [id, { button }] of targets) {
+            button.tabIndex = -1;
+            button.toggleAttribute('data-confirming', snapshot.confirming && id === snapshot.selectedId);
+            button.toggleAttribute('data-focused-star', id === snapshot.selectedId);
+          }
           updateSelection();
-          if (restoreFocus) targets.get(lastSelectedId)?.button.focus({ preventScroll: true });
+        } else {
+          for (const [, { button }] of targets) {
+            button.removeAttribute('tabindex');
+            button.removeAttribute('data-confirming');
+            button.removeAttribute('data-focused-star');
+          }
+          if (wasLocked) {
+            const restoreFocus = lastSelectedId && (detail.contains(document.activeElement) || document.activeElement === document.body);
+            selected = undefined;
+            updateSelection();
+            if (restoreFocus) targets.get(lastSelectedId)?.button.focus({ preventScroll: true });
+          }
         }
       }
 
@@ -226,15 +254,31 @@ export function createConstellationTargets(host, experiences, onChange, onSelect
         if (!entry) continue;
         const x = star.screenX;
         const y = star.screenY;
-        const pos = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) translate(-50%, -50%)`;
-        entry.hit.style.transform = pos;
-        entry.corners.style.transform = pos;
-
         const peak = isPeakStar(star, lines);
         const offsetY = peak ? CONSTELLATION_TARGETING.peakLabelOffsetYPx : CONSTELLATION_TARGETING.labelOffsetYPx;
-        const labelX = Math.max(92, Math.min(viewportWidth - 92, x));
-        const labelY = Math.min(viewportHeight - 108, y + offsetY);
-        entry.label.style.transform = `translate(${labelX.toFixed(2)}px, ${labelY.toFixed(2)}px) translateX(-50%)`;
+        const padX = Math.min(110, viewportWidth * 0.28);
+        const labelX = Math.max(padX, Math.min(viewportWidth - padX, x));
+        const bottomClamp = viewportHeight <= 680 ? 84 : 104;
+        const labelY = Math.min(viewportHeight - bottomClamp, y + offsetY);
+
+        const cached = entry.lastPos;
+        if (!cached || Math.abs(x - cached.x) > 0.15 || Math.abs(y - cached.y) > 0.15) {
+          const pos = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+          entry.hit.style.transform = pos;
+          entry.corners.style.transform = pos;
+          if (cached) {
+            cached.x = x;
+            cached.y = y;
+          }
+        }
+        if (!cached || Math.abs(labelX - cached.lx) > 0.15 || Math.abs(labelY - cached.ly) > 0.15) {
+          entry.label.style.transform = `translate3d(${labelX.toFixed(1)}px, ${labelY.toFixed(1)}px, 0) translateX(-50%)`;
+          if (cached) {
+            cached.lx = labelX;
+            cached.ly = labelY;
+          }
+        }
+        if (!cached) entry.lastPos = { x, y, lx: labelX, ly: labelY };
       }
     },
     dispose() {

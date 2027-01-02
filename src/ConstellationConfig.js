@@ -11,11 +11,16 @@ export const CONSTELLATION_CONFIG = {
   offset: [0, 0], // Normalized [x, y] shift inside the safe area
   spacing: [1.0, 1.0], // Horizontal / vertical spread multipliers around the center
 
-  // Responsive layout overrides for narrow / portrait viewports (width / height < 1.12)
+  // Responsive layout overrides for narrow / portrait viewports (width / height < 1.0)
   portrait: {
-    scale: 0.92,
-    offset: [0, 0.04],
-    spacing: [0.85, 1.05]
+    scale: 1.0,
+    offset: [0, 0],
+    spacing: [1.0, 1.0],
+    positions: {
+      'exp-1': { x: 0.30, y: 0.14 },
+      'exp-2': { x: 0.72, y: 0.49 },
+      'exp-3': { x: 0.32, y: 0.84 }
+    }
   },
 
   // Keeps the constellation clear of the sticky header, top-left "Experience" heading, and footer

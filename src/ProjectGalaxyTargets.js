@@ -132,8 +132,12 @@ export function createProjectGalaxyTargets(host, projects, onChange, onSelect, o
       if (item.done) continue;
       const elapsed = now - item.startAt;
       if (elapsed < 0) {
-        item.decodedEl.textContent = '';
-        item.rawEl.textContent = item.coords;
+        if (item.lastDecodedCount !== 0 || item.lastRawStart !== 0) {
+          item.lastDecodedCount = 0;
+          item.lastRawStart = 0;
+          item.decodedEl.textContent = '';
+          item.rawEl.textContent = item.coords;
+        }
         remaining = true;
         continue;
       }
@@ -144,8 +148,14 @@ export function createProjectGalaxyTargets(host, projects, onChange, onSelect, o
       }
       const decodedCount = Math.floor(progress * item.name.length);
       const rawStart = Math.floor(progress * item.coords.length);
-      item.decodedEl.textContent = item.name.slice(0, decodedCount);
-      item.rawEl.textContent = item.coords.slice(rawStart);
+      if (decodedCount !== item.lastDecodedCount) {
+        item.lastDecodedCount = decodedCount;
+        item.decodedEl.textContent = item.name.slice(0, decodedCount);
+      }
+      if (rawStart !== item.lastRawStart) {
+        item.lastRawStart = rawStart;
+        item.rawEl.textContent = item.coords.slice(rawStart);
+      }
       remaining = true;
     }
     if (remaining && window) {
@@ -207,15 +217,11 @@ export function createProjectGalaxyTargets(host, projects, onChange, onSelect, o
     const name = document.createElement('span');
     name.id = `project-name-${project.id}`;
     name.textContent = project.name;
-    const arrow = document.createElement('span');
-    arrow.className = 'project-target__arrow';
-    arrow.setAttribute('aria-hidden', 'true');
-    arrow.textContent = '↗';
     const stack = document.createElement('span');
     stack.id = `project-stack-${project.id}`;
     stack.className = 'project-target__stack';
     stack.textContent = (project.technologies ?? []).join(' · ');
-    title.append(name, arrow);
+    title.append(name);
     let decodeItem = null;
     if (project.coordinates) {
       const coordsEl = document.createElement('span');
@@ -227,7 +233,10 @@ export function createProjectGalaxyTargets(host, projects, onChange, onSelect, o
       rawEl.className = 'project-target__raw';
       coordsEl.append(decodedEl, rawEl);
       title.append(coordsEl);
-      decodeItem = { title, decodedEl, rawEl, name: project.name, coords: project.coordinates, startAt: 0, done: false };
+      decodeItem = {
+        title, decodedEl, rawEl, name: project.name, coords: project.coordinates,
+        startAt: 0, done: false, lastDecodedCount: -1, lastRawStart: -1
+      };
       decodeStates.push(decodeItem);
     }
     label.append(title);
@@ -340,22 +349,46 @@ export function createProjectGalaxyTargets(host, projects, onChange, onSelect, o
       }
     },
     position(id, bounds, viewportWidth, viewportHeight, updateClip = true) {
-      const { button, hit, label, corners } = targets.get(id);
+      const entry = targets.get(id);
+      const { button, hit, label, corners } = entry;
       button.hidden = !bounds;
       if (!bounds) return;
       startDecode();
       const { x, y, width, height, clip } = bounds;
-      for (const box of [hit, corners]) {
-        box.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px)`;
-        box.style.width = `${width.toFixed(2)}px`;
-        box.style.height = `${height.toFixed(2)}px`;
+      const padX = Math.min(112, viewportWidth * 0.28);
+      const labelX = Math.max(padX, Math.min(viewportWidth - padX, x + width / 2));
+      const labelY = Math.min(viewportHeight - 76, y + height + 8);
+      const cached = entry.lastPos;
+
+      if (!cached || Math.abs(x - cached.x) > 0.25 || Math.abs(y - cached.y) > 0.25) {
+        const tf = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+        hit.style.transform = tf;
+        corners.style.transform = tf;
       }
-      const travel = PROJECT_TARGETING.bracketTravelPx * 2;
-      corners.style.setProperty('--project-bracket-scale', `scale(${1 + travel / width}, ${1 + travel / height})`);
-      if (updateClip && clip) hit.style.clipPath = clip;
-      const labelX = Math.max(84, Math.min(viewportWidth - 84, x + width / 2));
-      const labelY = Math.min(viewportHeight - 62, y + height + 8);
-      label.style.transform = `translate(${labelX.toFixed(2)}px, ${labelY.toFixed(2)}px) translateX(-50%)`;
+      if (!cached || Math.abs(width - cached.w) > 0.5 || Math.abs(height - cached.h) > 0.5) {
+        const wStr = `${width.toFixed(1)}px`;
+        const hStr = `${height.toFixed(1)}px`;
+        hit.style.width = wStr;
+        hit.style.height = hStr;
+        corners.style.width = wStr;
+        corners.style.height = hStr;
+        const travel = PROJECT_TARGETING.bracketTravelPx * 2;
+        corners.style.setProperty('--project-bracket-scale', `scale(${(1 + travel / width).toFixed(4)}, ${(1 + travel / height).toFixed(4)})`);
+      }
+      if (updateClip && clip && clip !== cached?.clip) {
+        hit.style.clipPath = clip;
+      }
+      if (!cached || Math.abs(labelX - cached.lx) > 0.25 || Math.abs(labelY - cached.ly) > 0.25) {
+        label.style.transform = `translate3d(${labelX.toFixed(1)}px, ${labelY.toFixed(1)}px, 0) translateX(-50%)`;
+      }
+      if (!cached) {
+        entry.lastPos = { x, y, w: width, h: height, clip: updateClip ? clip : null, lx: labelX, ly: labelY };
+      } else {
+        if (Math.abs(x - cached.x) > 0.25 || Math.abs(y - cached.y) > 0.25) { cached.x = x; cached.y = y; }
+        if (Math.abs(width - cached.w) > 0.5 || Math.abs(height - cached.h) > 0.5) { cached.w = width; cached.h = height; }
+        if (updateClip && clip && clip !== cached.clip) cached.clip = clip;
+        if (Math.abs(labelX - cached.lx) > 0.25 || Math.abs(labelY - cached.ly) > 0.25) { cached.lx = labelX; cached.ly = labelY; }
+      }
     },
     dispose() {
       if (decodeFrame) {

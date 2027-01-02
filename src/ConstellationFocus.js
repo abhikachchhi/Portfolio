@@ -266,10 +266,11 @@ export function applyConstellationFocus(projected, snapshot, width, height, head
     };
   }
 
-  const isMobile = width < 768;
-  const targetRatio = isMobile ? config.selectedStarPosition.mobile : config.selectedStarPosition.desktop;
-  const destX = width * targetRatio[0];
-  const destY = headerHeight + Math.max(1, height - headerHeight) * targetRatio[1];
+  const isMobile = width <= 760;
+  const baseRatio = isMobile ? config.selectedStarPosition.mobile : config.selectedStarPosition.desktop;
+  const targetRatioY = isMobile && height <= 680 ? 0.18 : baseRatio[1];
+  const destX = width * baseRatio[0];
+  const destY = headerHeight + Math.max(1, height - headerHeight) * targetRatioY;
 
   const prev = snapshot.retargeting && snapshot.previousId ? byId.get(snapshot.previousId) : null;
   const rt = prev ? snapshot.retargetProgress : 1;

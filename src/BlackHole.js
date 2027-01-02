@@ -1,4 +1,6 @@
-﻿// Position and size use viewport fractions. Disk radii use half the resting diameter.
+﻿import { getBlackHoleFraming } from './ResponsiveConfig.js';
+
+// Position and size use viewport fractions. Disk radii use half the resting diameter.
 export const BLACK_HOLE_OPTIONS = {
   horizontalPosition: 0.75, //0.55
   verticalPosition: 0.4, //0.40
@@ -147,9 +149,7 @@ export function setBlackHoleUniforms(gl, u, rays, width, height, pixelRatio, tim
   }
 
   const options = BLACK_HOLE_OPTIONS;
-  const maxDiameter = Math.min(options.maxDiameter, width * 0.88, height * 0.8);
-  const minDiameter = Math.min(options.minDiameter, maxDiameter);
-  const diameter = Math.min(maxDiameter, Math.max(minDiameter, width * options.size));
+  const { diameter } = getBlackHoleFraming(width, height, options);
   const approach = skipApproach ? 1 : Math.min(1, time / Math.max(0.001, options.approachDuration));
   const apparentScale = 1 - (1 - options.initialScale) * (1 - approach) ** 3;
   const cruiseRadius = diameter * apparentScale * introScale * pixelRatio / 2;

@@ -9,30 +9,9 @@ function element(tag, className, text) {
   return node;
 }
 
-function safeUrl(value) {
-  if (typeof value !== 'string' || !value.trim()) return undefined;
-  try {
-    const url = new URL(value, window.location.href);
-    if (url.protocol === 'https:' || url.protocol === 'http:') return url.href;
-  } catch {
-    return undefined;
-  }
-}
-
 function nonEmptyStrings(value) {
   const items = Array.isArray(value) ? value : [];
   return items.filter(item => typeof item === 'string' && item.trim());
-}
-
-function listSection(title, items) {
-  const values = nonEmptyStrings(items);
-  if (!values.length) return null;
-  const section = element('section', 'experience-detail__section');
-  section.append(element('h2', 'technical-label experience-detail__label', title));
-  const list = element('ul', 'experience-detail__list');
-  for (const item of values) list.append(element('li', null, item));
-  section.append(list);
-  return section;
 }
 
 export function createExperienceDetail(host, experiences, { onBack, onSelect } = {}) {
@@ -41,7 +20,7 @@ export function createExperienceDetail(host, experiences, { onBack, onSelect } =
   article.style.setProperty('--experience-reveal-duration', `${CONSTELLATION_FOCUS.contentRevealMs}ms`);
   article.style.setProperty('--experience-reveal-shift', `${CONSTELLATION_FOCUS.contentShiftPx}px`);
 
-  const backButton = element('button', 'text-link experience-detail__back', '← Back to Constellation');
+  const backButton = element('button', 'text-link experience-detail__back', 'Back to Constellation');
   backButton.type = 'button';
   backButton.addEventListener('click', () => onBack?.());
 
@@ -80,38 +59,12 @@ export function createExperienceDetail(host, experiences, { onBack, onSelect } =
       content.append(element('p', 'experience-detail__description', exp.description));
     }
 
-    const resp = listSection('Responsibilities', exp.responsibilities);
-    if (resp) content.append(resp);
-
-    const contrib = listSection('Contributions', exp.contributions);
-    if (contrib) content.append(contrib);
-
-    const achieve = listSection('Achievements', exp.achievements);
-    if (achieve) content.append(achieve);
-
     const skills = nonEmptyStrings(exp.skills);
     if (skills.length) {
-      const section = element('section', 'experience-detail__section');
-      section.append(element('h2', 'technical-label experience-detail__label', 'Skills & Technologies'));
       const list = element('ul', 'experience-detail__skills');
+      list.setAttribute('aria-label', 'Skills');
       for (const skill of skills) list.append(element('li', 'technical-label', skill));
-      section.append(list);
-      content.append(section);
-    }
-
-    const validLinks = (Array.isArray(exp.links) ? exp.links : [])
-      .map(link => ({ label: link?.label?.trim(), url: safeUrl(link?.url) }))
-      .filter(link => link.label && link.url);
-    if (validLinks.length) {
-      const actions = element('div', 'experience-detail__links');
-      for (const link of validLinks) {
-        const a = element('a', 'button button--secondary target-link', link.label);
-        a.href = link.url;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        actions.append(a);
-      }
-      content.append(actions);
+      content.append(list);
     }
 
     pager.replaceChildren();

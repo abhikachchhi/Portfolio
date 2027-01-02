@@ -86,6 +86,26 @@
   #page-content > .about-page { inline-size: min(56%, 31rem); }
 }
 
+@media (min-width: 761px) and (max-height: 780px) {
+  #page-content > .about-page {
+    gap: clamp(12px, 2.2svh, 22px);
+    padding-block: clamp(12px, 2.2svh, 28px);
+  }
+  .about-page .page-heading {
+    font-size: clamp(1.85rem, min(4.2vw, 6.4svh), 2.85rem);
+  }
+  .about-details {
+    gap: clamp(12px, 2svh, 18px) var(--space-24);
+  }
+}
+
+@media (max-width: 760px) {
+  #page-content > .about-page {
+    inline-size: 100%;
+    padding-block: var(--space-24) var(--space-32);
+  }
+}
+
 @media (max-width: 440px) {
   .about-details { grid-template-columns: minmax(0, 1fr); }
 }

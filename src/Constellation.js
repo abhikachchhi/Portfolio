@@ -249,7 +249,7 @@ export function projectConstellation(config, {
   transitionScale = 1,
   anchor = [0.5, 0.5]
 }) {
-  const portrait = width / Math.max(1, height) < 1.12;
+  const portrait = width / Math.max(1, height) < 1.0;
   const layout = portrait ? config.portrait : config;
   const scale = layout.scale ?? config.scale ?? 1;
   const offset = layout.offset ?? config.offset ?? [0, 0];
@@ -257,10 +257,16 @@ export function projectConstellation(config, {
   const safe = config.safeArea;
 
   const padX = width * safe.horizontalPadding;
+  const topPadding = portrait
+    ? Math.min(safe.topPadding, Math.max(66, height * 0.115))
+    : safe.topPadding;
+  const bottomPadding = portrait
+    ? Math.min(safe.bottomPadding, Math.max(88, height * 0.145))
+    : safe.bottomPadding;
   const areaLeft = padX;
-  const areaTop = headerHeight + safe.topPadding;
+  const areaTop = headerHeight + topPadding;
   const areaWidth = Math.max(1, width - padX * 2);
-  const areaHeight = Math.max(1, height - areaTop - safe.bottomPadding);
+  const areaHeight = Math.max(1, height - areaTop - bottomPadding);
   const centerX = areaLeft + areaWidth * 0.5;
   const centerY = areaTop + areaHeight * 0.5;
 
@@ -278,9 +284,10 @@ export function projectConstellation(config, {
   const starScaleMult = transitionScale === 1 ? 1 : Math.max(0.35, Math.min(4.8, transitionScale ** 0.65));
 
   const stars = config.stars.map(star => {
-    const z = star.position.z ?? 0;
-    const localX = (star.position.x - 0.5) * areaWidth * spacing[0] * scale;
-    const localY = (star.position.y - 0.5) * areaHeight * spacing[1] * scale;
+    const pos = (portrait && layout.positions?.[star.id]) || star.position;
+    const z = pos.z ?? star.position.z ?? 0;
+    const localX = (pos.x - 0.5) * areaWidth * spacing[0] * scale;
+    const localY = (pos.y - 0.5) * areaHeight * spacing[1] * scale;
     const rx = localX * cosR - localY * sinR;
     const ry = localX * sinR + localY * cosR;
     const px = reducedMotion ? 0 : mouseX * motion.perspectiveParallax * z;

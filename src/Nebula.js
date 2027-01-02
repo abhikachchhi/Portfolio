@@ -1,4 +1,5 @@
 import { NEBULA_CONFIG } from './NebulaConfig.js';
+import { getDeviceProfile } from './ResponsiveConfig.js';
 import { generateNebulaData, generateStarData } from './NebulaGeometry.js';
 import { smoothstep, TRANSITION_CONFIG } from './RouteTransition.js';
 import {
@@ -226,8 +227,21 @@ function initialize(gl, resource, release, dispose) {
   const bloomExtractProg = createProgram(FULLSCREEN_VS, BLOOM_EXTRACT_FS);
   const blurProg = createProgram(FULLSCREEN_VS, BLUR_FS);
   const finalProg = createProgram(FULLSCREEN_VS, FINAL_COMPOSITE_FS);
+  const initProfile = getDeviceProfile(window.innerWidth, window.innerHeight);
+  const adaptiveConfig = {
+    ...NEBULA_CONFIG,
+    nebula: {
+      ...NEBULA_CONFIG.nebula,
+      particleCount: Math.max(12000, Math.round(NEBULA_CONFIG.nebula.particleCount * initProfile.nebula.particleScale))
+    },
+    stars: {
+      ...NEBULA_CONFIG.stars,
+      count: Math.max(600, Math.round(NEBULA_CONFIG.stars.count * initProfile.nebula.starScale))
+    }
+  };
+  const starCount = adaptiveConfig.stars.count;
   const atlasTex = generateNebulaAtlas(NEBULA_CONFIG.rendering.atlasSize);
-  const nebulaData = generateNebulaData(NEBULA_CONFIG, PAL);
+  const nebulaData = generateNebulaData(adaptiveConfig, PAL);
   const emptyVao = resource('VertexArray');
 
   function uploadAttr(location, data, size) {
@@ -310,7 +324,7 @@ function initialize(gl, resource, release, dispose) {
     starVao = resource('VertexArray');
     gl.bindVertexArray(starVao);
     uploadAttr(0, quadVerts, 2);
-    const { positions, sizes, colors, twinkles } = generateStarData(NEBULA_CONFIG.stars.count, PAL);
+    const { positions, sizes, colors, twinkles } = generateStarData(starCount, PAL);
     uploadInstanced(1, positions, 3);
     uploadInstanced(2, sizes, 1);
     uploadInstanced(3, colors, 3);
@@ -379,7 +393,10 @@ function initialize(gl, resource, release, dispose) {
   let starView;
 
   function draw({ width, height, dpr, elapsed, mouseX, mouseY, reducedMotion, anchor, scale = 1, cameraOffset = 0 }) {
-    const currentDpr = Math.min(dpr, NEBULA_CONFIG.rendering.maxDpr, maxTextureSize / Math.max(width, height));
+    const profile = getDeviceProfile(width, height);
+    const maxPixels = profile.tier === 'mobile' ? 550000 : profile.tier === 'tablet' ? 1100000 : 2100000;
+    const budgetRatio = Math.sqrt(maxPixels / Math.max(1, width * height));
+    const currentDpr = Math.min(dpr, NEBULA_CONFIG.rendering.maxDpr, profile.nebula.maxDpr, budgetRatio, maxTextureSize / Math.max(width, height));
     const w = Math.max(1, Math.floor(width * currentDpr));
     const h = Math.max(1, Math.floor(height * currentDpr));
     const resized = w !== sceneRT.w || h !== sceneRT.h;
@@ -388,7 +405,8 @@ function initialize(gl, resource, release, dispose) {
     gl.activeTexture(gl.TEXTURE5);
     if (resized) {
       resizeTarget(sceneRT, w, h, hdr);
-      const { bloomMinSize, bloomScale } = NEBULA_CONFIG.rendering;
+      const { bloomMinSize } = NEBULA_CONFIG.rendering;
+      const bloomScale = Math.min(NEBULA_CONFIG.rendering.bloomScale, profile.nebula.bloomScale);
       const bw = Math.max(bloomMinSize, Math.floor(w * bloomScale));
       const bh = Math.max(bloomMinSize, Math.floor(h * bloomScale));
       resizeTarget(bloomRT0, bw, bh, hdr);
@@ -519,7 +537,7 @@ function initialize(gl, resource, release, dispose) {
       gl.uniform1f(uStar.uStreakFactor, 0);
       gl.uniform2fv(uStar.uScreenOffset, anchor.map((value, index) => 2 * (value - projectedTarget[index])));
       gl.uniform1f(uStar.uBrightness, NEBULA_CONFIG.stars.brightness * scale);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, NEBULA_CONFIG.stars.count);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, starCount);
     }
 
     // =======================================================================

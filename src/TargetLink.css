@@ -11,6 +11,7 @@
   --target-duration: var(--duration-hover);
   position: relative;
   isolation: isolate;
+  contain: style;
   color: var(--target-text, var(--target-idle-text, inherit));
   transition: color var(--target-duration) var(--ease-interaction),
     border-color var(--target-duration) var(--ease-interaction);
@@ -30,6 +31,8 @@
 .target-link::before {
   inset: var(--target-highlight-block-inset) var(--target-highlight-inline-inset);
   background-color: var(--target-highlight);
+  transform: translateZ(0);
+  will-change: opacity;
 }
 
 .target-link::after {
@@ -47,7 +50,9 @@
     var(--corner-line) bottom left / var(--vertical-stroke) no-repeat,
     var(--corner-line) bottom right / var(--horizontal-stroke) no-repeat,
     var(--corner-line) bottom right / var(--vertical-stroke) no-repeat;
-  transform: var(--target-corner-transform, var(--target-corner-rest-scale));
+  transform: translateZ(0) var(--target-corner-transform, var(--target-corner-rest-scale));
+  backface-visibility: hidden;
+  will-change: transform, opacity;
 }
 
 .target-link:focus-visible {

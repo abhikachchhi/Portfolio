@@ -82,7 +82,7 @@ const INTERIOR_STAR_VS = /* glsl */ `
 
     float dist = max(-p.z + 1.5, 1.5);
     float sizePx = aSize * uPixelRatio * (34.0 / dist) * (1.0 + vStreak * 1.9);
-    gl_PointSize = clamp(sizePx, 0.9, 26.0);
+    gl_PointSize = clamp(sizePx, 0.9, 16.0);
     gl_Position = projectionMatrix * vec4(p, 1.0);
   }
 `;
@@ -152,7 +152,7 @@ const INTERIOR_WISP_VS = /* glsl */ `
     vSeed = aSeed;
 
     float dist = max(-p.z + 4.0, 4.0);
-    gl_PointSize = clamp(aSize * uPixelRatio * (46.0 / dist), 6.0, 140.0);
+    gl_PointSize = clamp(aSize * uPixelRatio * (46.0 / dist), 6.0, 96.0);
     gl_Position = projectionMatrix * vec4(p, 1.0);
   }
 `;

@@ -66,6 +66,7 @@ function replayLocation() {
   cancelAnimationFrame(decodeFrame);
   showCoordinates();
   const startedAt = performance.now();
+  let lastRevealed = -1;
 
   function decode(now) {
     const progress = (now - startedAt - coordinateHold) / decodeDuration;
@@ -74,7 +75,10 @@ function replayLocation() {
       return;
     }
     const revealed = Math.max(0, Math.floor(progress * placeName.length));
-    readout.textContent = placeName.slice(0, revealed) + coordinates.slice(revealed);
+    if (revealed !== lastRevealed) {
+      lastRevealed = revealed;
+      readout.textContent = placeName.slice(0, revealed) + coordinates.slice(revealed);
+    }
     decodeFrame = requestAnimationFrame(decode);
   }
 

@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { VOYAGER_CONFIG } from './VoyagerConfig.js';
+import { getDeviceProfile } from './ResponsiveConfig.js';
 
 function createSpaceEnvironment(renderer, rimColorHex, goldColorHex) {
   const envScene = new THREE.Scene();
@@ -78,8 +79,9 @@ const PULSE_FS = /* glsl */ `
   }
 `;
 
-function layoutTier(width) {
+function layoutTier(width, height = 900) {
   if (width <= 760) return 'mobile';
+  if (width <= 1024 && height > width) return 'tabletPortrait';
   if (width <= 1024) return 'tablet';
   return 'desktop';
 }
@@ -91,6 +93,7 @@ export function createVoyagerLayer(gl, onReady) {
   renderer.toneMappingExposure = cfg.lighting.exposure;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
+  renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.setClearColor(0, 0);
   renderer.autoClear = false;
@@ -106,7 +109,7 @@ export function createVoyagerLayer(gl, onReady) {
   const keyLight = new THREE.DirectionalLight(cfg.lighting.keyColor, cfg.lighting.keyIntensity);
   keyLight.position.set(...cfg.lighting.keyPosition);
   keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(1024, 1024);
+  keyLight.shadow.mapSize.set(512, 512);
   keyLight.shadow.bias = -0.0005;
   keyLight.shadow.normalBias = 0.03;
   keyLight.shadow.radius = 2.5;
@@ -172,7 +175,7 @@ export function createVoyagerLayer(gl, onReady) {
   // Offscreen target for transparent premultiplied compositing over the persistent starfield
   const renderTarget = new THREE.WebGLRenderTarget(1, 1, {
     type: THREE.UnsignedByteType,
-    samples: Math.min(4, renderer.capabilities.maxSamples)
+    samples: (window.devicePixelRatio || 1) >= 1.5 ? 0 : Math.min(2, renderer.capabilities.maxSamples)
   });
   const compositeMat = new THREE.ShaderMaterial({
     uniforms: {
@@ -215,6 +218,8 @@ export function createVoyagerLayer(gl, onReady) {
   let time = 0;
   let targetW = 0;
   let targetH = 0;
+  let shadowTick = 0;
+  let shadowDirty = true;
 
   const onSignal = event => {
     const channel = event?.detail?.channel ?? null;
@@ -352,9 +357,14 @@ export function createVoyagerLayer(gl, onReady) {
     const dt = reducedMotion ? 0 : Math.min(0.05, Math.max(0, elapsed));
     if (!reducedMotion) time += dt;
 
-    const tier = layoutTier(width);
-    const maxDpr = tier === 'mobile' ? cfg.performance.mobilePixelRatio : cfg.performance.maxPixelRatio;
-    const ratio = Math.min(window.devicePixelRatio || 1, maxDpr);
+    const profile = getDeviceProfile(width, height);
+    const tier = layoutTier(width, height);
+    const maxDpr = tier === 'mobile'
+      ? Math.min(cfg.performance.mobilePixelRatio, profile.voyager.maxDpr)
+      : Math.min(cfg.performance.maxPixelRatio, profile.voyager.maxDpr);
+    const maxPixels = tier === 'mobile' ? 550000 : tier === 'desktop' ? 1650000 : 950000;
+    const budgetRatio = Math.sqrt(maxPixels / Math.max(1, width * height));
+    const ratio = Math.min(window.devicePixelRatio || 1, maxDpr, budgetRatio);
     const w = Math.max(1, Math.round(width * ratio));
     const h = Math.max(1, Math.round(height * ratio));
 
@@ -364,13 +374,15 @@ export function createVoyagerLayer(gl, onReady) {
       renderTarget.setSize(w, h);
       camera.aspect = w / Math.max(1, h);
       camera.updateProjectionMatrix();
+      shadowDirty = true;
     }
 
     // Shadow toggle for mobile performance
-    const useShadows = tier !== 'mobile' || cfg.performance.mobileShadows;
+    const useShadows = profile.voyager.shadows && (tier !== 'mobile' || cfg.performance.mobileShadows);
     if (keyLight.castShadow !== useShadows) {
       keyLight.castShadow = useShadows;
       renderer.shadowMap.enabled = useShadows;
+      shadowDirty = true;
     }
 
     // Placement & scale per viewport tier, projecting strictly from the starfield vanishing point
@@ -378,18 +390,23 @@ export function createVoyagerLayer(gl, onReady) {
     const pos = cfg.model.position[tier] ?? cfg.model.position.desktop;
     const sc = cfg.model.scale[tier] ?? cfg.model.scale.desktop;
     const safeScale = Math.max(0.03, Math.min(1, scale));
-    const baseDist = m.viewingDistance[tier] ?? m.viewingDistance.desktop;
+    const isShortMobile = tier === 'mobile' && height <= 680;
+    const baseDist = (m.viewingDistance[tier] ?? m.viewingDistance.desktop) * (isShortMobile ? 1.05 : 1);
     const zDist = baseDist / safeScale;
     const halfH = zDist * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
     const halfW = halfH * camera.aspect;
+    const baseHalfW = (m.viewingDistance[tier] ?? m.viewingDistance.desktop) *
+      Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * camera.aspect;
+    const aspectFit = tier === 'mobile' ? Math.min(1, baseHalfW / Math.max(0.1, sc * 3.1)) : 1;
+    const posY = pos[1] + (isShortMobile ? 0.08 : 0);
     const anchorX = (anchor[0] * 2 - 1) * halfW;
     const anchorY = (anchor[1] * 2 - 1) * halfH;
     placementGroup.position.set(
       anchorX + (pos[0] - anchorX) * safeScale,
-      anchorY + (pos[1] - anchorY) * safeScale,
+      anchorY + (posY - anchorY) * safeScale,
       pos[2] * safeScale
     );
-    modelGroup.scale.setScalar(sc);
+    modelGroup.scale.setScalar(sc * aspectFit);
 
     // Subtle idle interstellar drift & camera hover (frozen under reduced motion)
     if (reducedMotion) {
@@ -456,6 +473,11 @@ export function createVoyagerLayer(gl, onReady) {
 
     renderer.resetState();
     try {
+      if (keyLight.castShadow && (shadowDirty || (shadowTick % 4 === 0))) {
+        renderer.shadowMap.needsUpdate = true;
+        shadowDirty = false;
+      }
+      shadowTick++;
       renderer.toneMappingExposure = cfg.lighting.exposure;
       renderer.setRenderTarget(renderTarget);
       renderer.clear(true, true, true);
@@ -472,8 +494,11 @@ export function createVoyagerLayer(gl, onReady) {
 
   function warmup(width, height) {
     if (disposed || !loaded || targetW > 0 || width <= 0 || height <= 0) return;
-    const tier = layoutTier(width);
-    const maxDpr = tier === 'mobile' ? cfg.performance.mobilePixelRatio : cfg.performance.maxPixelRatio;
+    const profile = getDeviceProfile(width, height);
+    const tier = layoutTier(width, height);
+    const maxDpr = tier === 'mobile'
+      ? Math.min(cfg.performance.mobilePixelRatio, profile.voyager.maxDpr)
+      : Math.min(cfg.performance.maxPixelRatio, profile.voyager.maxDpr);
     const ratio = Math.min(window.devicePixelRatio || 1, maxDpr);
     const w = Math.max(1, Math.round(width * ratio));
     const h = Math.max(1, Math.round(height * ratio));
@@ -483,7 +508,7 @@ export function createVoyagerLayer(gl, onReady) {
     camera.aspect = w / Math.max(1, h);
     camera.updateProjectionMatrix();
 
-    const useShadows = tier !== 'mobile' || cfg.performance.mobileShadows;
+    const useShadows = profile.voyager.shadows && (tier !== 'mobile' || cfg.performance.mobileShadows);
     if (keyLight.castShadow !== useShadows) {
       keyLight.castShadow = useShadows;
       renderer.shadowMap.enabled = useShadows;
@@ -498,6 +523,11 @@ export function createVoyagerLayer(gl, onReady) {
 
     renderer.resetState();
     try {
+      if (keyLight.castShadow && (shadowDirty || (shadowTick % 4 === 0))) {
+        renderer.shadowMap.needsUpdate = true;
+        shadowDirty = false;
+      }
+      shadowTick++;
       renderer.toneMappingExposure = cfg.lighting.exposure;
       renderer.setRenderTarget(renderTarget);
       renderer.clear(true, true, true);

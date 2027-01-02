@@ -2,6 +2,7 @@
   position: fixed;
   inset: 0;
   z-index: 1;
+  contain: style;
   pointer-events: none;
 }
 
@@ -23,6 +24,7 @@
   position: absolute;
   top: 0;
   left: 0;
+  will-change: transform;
 }
 
 .project-target__hit, .project-target__label {
@@ -54,10 +56,11 @@
   position: absolute;
   top: 0;
   left: 0;
+  will-change: transform;
   display: inline-grid;
   justify-items: center;
   gap: 3px;
-  max-width: min(12rem, 50vw);
+  max-width: min(19rem, 78vw);
   padding: 4px 6px;
   line-height: 1.25;
   text-align: center;
@@ -117,26 +120,17 @@
   opacity: 0.88;
 }
 
-.project-target__arrow, .project-target__stack {
+.project-target__stack {
   opacity: 0;
   transform: translateY(var(--project-metadata-shift));
   transition: opacity var(--project-target-duration) var(--ease-interaction),
     transform var(--project-target-duration) var(--ease-interaction);
-}
-
-.project-target__arrow {
-  position: absolute;
-  top: 0;
-  left: calc(100% + 10px);
-  color: var(--color-accent);
-}
-
-.project-target__stack {
   pointer-events: none;
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
   font-size: var(--font-size-label);
-  white-space: nowrap;
+  white-space: normal;
+  text-wrap: balance;
 }
 
 .project-target[data-active] .project-target__corners,
@@ -157,8 +151,8 @@
   --target-text: var(--target-highlighted-text);
 }
 
-.project-target[data-active] :is(.project-target__arrow, .project-target__stack),
-.project-target:focus-visible :is(.project-target__arrow, .project-target__stack) {
+.project-target[data-active] .project-target__stack,
+.project-target:focus-visible .project-target__stack {
   opacity: 1;
   transform: none;
 }
@@ -166,6 +160,17 @@
 .project-target:focus-visible .project-target__label {
   outline: 1px solid var(--color-accent);
   outline-offset: 3px;
+}
+
+@media (max-width: 440px) {
+  .project-target__label {
+    max-width: min(15.5rem, 68vw);
+    padding: 2px 6px;
+    gap: 2px;
+  }
+  .project-target__title.target-link {
+    font-size: 0.8125rem;
+  }
 }
 
 @media (hover: none), (pointer: coarse) {

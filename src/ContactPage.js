@@ -80,8 +80,16 @@ export function createContactPage() {
 
     link.append(icon, text);
 
+    let touchTimer = 0;
     link.addEventListener('pointerenter', event => {
       if (event.pointerType !== 'touch') emitSignal(contact.id);
+    });
+    link.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'touch') {
+        clearTimeout(touchTimer);
+        emitSignal(contact.id);
+        touchTimer = window.setTimeout(() => emitSignal(null), 1600);
+      }
     });
     link.addEventListener('pointerleave', () => emitSignal(null));
     link.addEventListener('focus', () => emitSignal(contact.id));

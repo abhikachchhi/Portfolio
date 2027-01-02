@@ -12,12 +12,14 @@ export const VOYAGER_CONFIG = {
     position: {
       desktop: [1.42, 0.24, 0],
       tablet:  [0.75, 0.18, 0],
+      tabletPortrait: [0.64, 0.18, 0],
       mobile:  [0.0, 1.42, 0]
     },
     // Uniform scale applied after normalizing the spacecraft's antenna/body unit scale
     scale: {
       desktop: 0.66,
       tablet:  0.54,
+      tabletPortrait: 0.44,
       mobile:  0.38
     },
     // Natural three-quarter presentation angle (radians: X, Y, Z)
@@ -62,6 +64,7 @@ export const VOYAGER_CONFIG = {
     viewingDistance: {
       desktop: 6.2,
       tablet:  6.9,
+      tabletPortrait: 7.4,
       mobile:  7.8
     }
   },

@@ -4,6 +4,7 @@
  */
 
 import { BLACK_HOLE_GLSL, BLACK_HOLE_OPTIONS, createBlackHoleRays, setBlackHoleUniforms } from './BlackHole.js';
+import { getBlackHoleFraming, getDeviceProfile } from './ResponsiveConfig.js';
 import { BLACK_HOLE_VIDEO_GLSL, createBlackHoleVideo } from './BlackHoleVideo.js';
 import { routeTransition, smoothstep, TRANSITION_CONFIG } from './RouteTransition.js';
 import { environmentForRoute, routes } from './routes.js';
@@ -613,7 +614,7 @@ function mountGalaxy(container, {
     const x = reduce ? 0 : amplitude * camera.horizontalAmplitude * driftWave(time, camera.horizontalPeriod, 0.31, 0.64);
     const y = reduce ? 0 : amplitude * camera.verticalAmplitude * driftWave(time, camera.verticalPeriod, 1.48, 0.73);
     const roll = reduce ? 0 : amplitude * camera.rollAmplitudeDegrees * driftWave(time, camera.rollPeriod, -0.53, 0.58) * Math.PI / 180;
-    const [x0, y0] = settings.focal;
+    const [x0, y0] = getBlackHoleFraming(viewportWidth, viewportHeight, BLACK_HOLE_OPTIONS).focal;
     return {
       focal: [x0 + (0.5 - x0) * controls.cameraAlignment + x / viewportWidth,
         y0 + (0.5 - y0) * controls.cameraAlignment - y / viewportHeight],
@@ -912,10 +913,13 @@ function mountGalaxy(container, {
     }
     const destination = environmentForRoute(transition.destinationRoute);
     const sourceEnv = transition.inProgress ? environmentForRoute(transition.sourceRoute) : environment;
+    const profile = getDeviceProfile(viewportWidth, viewportHeight);
+    const nonHoleBudget = profile.tier === 'desktop' ? 2200000 : profile.starfield.pixelBudget * 1.4;
+    const nonHoleBudgetRatio = Math.sqrt(nonHoleBudget / Math.max(1, viewportWidth * viewportHeight));
     const renderRatio = (environment.projectGalaxies || environment.constellation || environment.voyager ||
         destination.projectGalaxies || destination.constellation || destination.voyager ||
         sourceEnv.projectGalaxies || sourceEnv.constellation || sourceEnv.voyager)
-      ? Math.min(settings.dpr || window.devicePixelRatio || 1, 2)
+      ? Math.min(settings.dpr || window.devicePixelRatio || 1, profile.maxDpr, nonHoleBudgetRatio)
       : pixelRatio;
     sizeCanvas(renderRatio);
     const s = settings;
@@ -1017,7 +1021,7 @@ function mountGalaxy(container, {
     gl.uniform2f(u.uRotation, s.rotation[0], s.rotation[1]);
     gl.uniform1f(u.uGloss, state.gloss);
     gl.uniform1f(u.uDepth, state.depth);
-    gl.uniform1f(u.uDensity, s.density);
+    gl.uniform1f(u.uDensity, s.density * profile.starfield.densityScale);
     const projectVisibility = environment.projectGalaxies ? controls.foregroundOpacity : 0;
     gl.uniform1f(u.uStarPresence, 1 - (1 - PROJECT_STARFIELD.visibleFraction) * projectVisibility);
     gl.uniform1f(u.uHueShift, s.hueShift);
@@ -1034,7 +1038,7 @@ function mountGalaxy(container, {
     gl.uniform1f(u.uRepulsionStrength, s.repulsionStrength);
     gl.uniform1f(u.uMouseActiveFactor, state.active);
     gl.uniform1f(u.uAutoCenterRepulsion, s.autoCenterRepulsion);
-    gl.uniform1i(u.uLayers, s.layers);
+    gl.uniform1i(u.uLayers, Math.min(s.layers, profile.starfield.layers));
     gl.uniform3fv(u.uColors, colors);
     gl.uniform1i(u.uColorCount, s.palette.length);
     gl.uniform1f(u.uWarp, shaderBoost);
@@ -1155,36 +1159,37 @@ function mountGalaxy(container, {
     viewportWidth = Math.max(1, container.clientWidth);
     viewportHeight = Math.max(1, container.clientHeight);
     cachedHeaderHeight = Math.min(viewportHeight, headerEl?.offsetHeight ?? 0);
-    const pixelBudget = compactViewport.matches ? BLACK_HOLE_OPTIONS.mobilePixelBudget : BLACK_HOLE_OPTIONS.desktopPixelBudget;
+    const profile = getDeviceProfile(viewportWidth, viewportHeight);
+    const pixelBudget = compactViewport.matches ? Math.min(BLACK_HOLE_OPTIONS.mobilePixelBudget, profile.starfield.pixelBudget) : profile.starfield.pixelBudget;
     const budgetRatio = Math.sqrt(pixelBudget / (viewportWidth * viewportHeight));
-    pixelRatio = Math.min(s.dpr || window.devicePixelRatio || 1, 2, budgetRatio);
+    pixelRatio = Math.min(s.dpr || window.devicePixelRatio || 1, profile.maxDpr, budgetRatio);
     render();
     wake();
   };
 
   const locate = event => {
-    const rect = container.getBoundingClientRect();
-    const x = event.clientX - rect.left;
-    const y = event.clientY - rect.top;
-    pointer.inside = x >= 0 && y >= 0 && x <= rect.width && y <= rect.height;
-    pointer.x = x / Math.max(1, rect.width);
-    pointer.y = 1 - y / Math.max(1, rect.height);
+    const x = event.clientX;
+    const y = event.clientY;
+    pointer.inside = x >= 0 && y >= 0 && x <= viewportWidth && y <= viewportHeight;
+    pointer.x = x / Math.max(1, viewportWidth);
+    pointer.y = 1 - y / Math.max(1, viewportHeight);
   };
 
   const onPointerMove = event => {
-    if (motionPreference.matches || !settings.mouseInteraction) return;
+    if (event.pointerType === 'touch' || motionPreference.matches || !settings.mouseInteraction) return;
     locate(event);
     wake();
   };
 
   const onClick = event => {
     if (!settings.clickWarp || motionPreference.matches || event.detail === 0) return;
+    if (window.matchMedia?.('(pointer: coarse)').matches) return;
     if (routeTransition.getState().inProgress) return;
-    if (event.target.closest?.('a, button, summary, input, select, textarea, label, [contenteditable], [role="button"], [role="link"]')) return;
+    if (document.querySelector('.nav-toggle[aria-expanded="true"]')) return;
+    if (event.target.closest?.('a, button, summary, input, select, textarea, label, [contenteditable], [role="button"], [role="link"], .site-header, .site-navigation, .project-targets, .constellation-targets, .contact-page')) return;
     if (window.getSelection()?.isCollapsed === false) return;
 
-    const { left, right, top, bottom } = container.getBoundingClientRect();
-    if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) return;
+    if (event.clientX < 0 || event.clientX > viewportWidth || event.clientY < 0 || event.clientY > viewportHeight) return;
     state.boost = Math.min(MAX_WARP_BOOST, state.boost + 1);
     state.clickWarpActive = true;
     wake();

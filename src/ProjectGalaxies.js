@@ -8,17 +8,44 @@ import { PROJECT_ALIGNMENT, PROJECT_GALAXIES, PROJECT_GALAXY_ENTRY, PROJECT_TARG
 import { createProjectGalaxyTargets, projectTargetGeometry, sampleTargetGeometry } from './ProjectGalaxyTargets.js';
 import { computeAlignedView, computeDepartureCamera, computeEntryCamera, computeStarfieldSync, createProjectAlignment } from './ProjectAlignment.js';
 import { createGalaxyInterior } from './ProjectGalaxyInterior.js';
+import { getDeviceProfile } from './ResponsiveConfig.js';
+
+function scalePreset(preset, particleScale) {
+  if (!preset || particleScale >= 0.999 || !preset.counts) return preset;
+  const counts = {};
+  for (const [key, value] of Object.entries(preset.counts)) {
+    counts[key] = typeof value === 'number' ? Math.max(60, Math.round(value * particleScale)) : value;
+  }
+  return { ...preset, counts };
+}
 
 export function projectGalaxyFrame(config, width, height, headerHeight) {
-  const availableHeight = Math.max(1, height - headerHeight);
-  const placement = width / height < 1.12 ? config.portrait : config.desktop;
-  const h = Math.min(Math.min(width, availableHeight) * placement.scale,
-    width * placement.maxWidth / config.frameAspect, availableHeight * placement.maxHeight);
+  const isPortrait = width / Math.max(1, height) < 1.12;
+  if (!isPortrait) {
+    const availableHeight = Math.max(1, height - headerHeight);
+    const placement = config.desktop;
+    const h = Math.min(Math.min(width, availableHeight) * placement.scale,
+      width * placement.maxWidth / config.frameAspect, availableHeight * placement.maxHeight);
+    const w = h * config.frameAspect;
+    const [x, y] = placement.position;
+    return {
+      x: Math.max(0, Math.min(width - w, x * width - w / 2)),
+      y: headerHeight + Math.max(0, Math.min(availableHeight - h, y * availableHeight - h / 2)),
+      width: w,
+      height: h
+    };
+  }
+  const placement = config.portrait;
+  const topReserve = Math.min(116, Math.max(66, height * 0.115));
+  const bottomReserve = Math.min(132, Math.max(100, height * 0.155));
+  const safeHeight = Math.max(160, height - headerHeight - topReserve - bottomReserve);
+  const h = Math.min(Math.min(width, safeHeight) * placement.scale,
+    width * placement.maxWidth / config.frameAspect, safeHeight * placement.maxHeight);
   const w = h * config.frameAspect;
   const [x, y] = placement.position;
   return {
-    x: Math.max(0, Math.min(width - w, x * width - w / 2)),
-    y: headerHeight + Math.max(0, Math.min(availableHeight - h, y * availableHeight - h / 2)),
+    x: Math.max(8, Math.min(width - w - 8, x * width - w / 2)),
+    y: headerHeight + topReserve + Math.max(0, Math.min(safeHeight - h, y * safeHeight - h / 2)),
     width: w,
     height: h
   };
@@ -62,7 +89,7 @@ function createBloomPass(bloomConfig) {
   return bloom;
 }
 
-function createSystem(renderer, config, hdr, isCompact) {
+function createSystem(renderer, config, hdr, isCompact, galaxyProfile) {
   const scene = new THREE.Scene();
   const rig = new THREE.Group();
   rig.rotation.set(...config.orientation);
@@ -71,8 +98,10 @@ function createSystem(renderer, config, hdr, isCompact) {
   rig.add(parallax);
   scene.add(rig);
 
+  const particleScale = galaxyProfile?.particleScale ?? 1.0;
+  const bloomScale = galaxyProfile?.bloomStrengthScale ?? 1.0;
   const models = config.models.map(([Model, preset]) => {
-    const model = new Model(preset, 1);
+    const model = new Model(scalePreset(preset, particleScale), 1);
     model.setRotationMultiplier(config.rotation);
     parallax.add(model.root);
     return model;
@@ -107,7 +136,10 @@ function createSystem(renderer, config, hdr, isCompact) {
   });
   const composer = new EffectComposer(renderer, target);
   composer.renderToScreen = false;
-  const bloom = createBloomPass(config.bloom);
+  const bloom = createBloomPass({
+    ...config.bloom,
+    strength: config.bloom.strength * bloomScale
+  });
   const passes = [
     new RenderPass(scene, camera),
     bloom,
@@ -194,12 +226,15 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
   let flightHeight = 0;
 
   function flightDimensions(width, height) {
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.35);
+    const profile = getDeviceProfile(width, height);
+    const maxFlightDpr = Math.min(1.35, profile.galaxies.maxDpr);
+    const dpr = Math.min(window.devicePixelRatio || 1, maxFlightDpr);
+    const budget = profile.galaxies.flightPixelBudget;
     const rawW = Math.max(1, Math.round(width * dpr));
     const rawH = Math.max(1, Math.round(height * dpr));
     const pixels = rawW * rawH;
-    if (pixels <= FLIGHT_PIXEL_BUDGET) return { flightW: rawW, flightH: rawH, flightDpr: dpr };
-    const scale = Math.sqrt(FLIGHT_PIXEL_BUDGET / pixels);
+    if (pixels <= budget) return { flightW: rawW, flightH: rawH, flightDpr: dpr };
+    const scale = Math.sqrt(budget / pixels);
     return {
       flightW: Math.max(1, Math.round(rawW * scale)),
       flightH: Math.max(1, Math.round(rawH * scale)),
@@ -253,12 +288,16 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
   let hud;
 
   function restoreSystemState(system) {
+    if (system.camera.view?.enabled) {
+      system.camera.clearViewOffset();
+    }
     if (system.camera.fov !== system.config.camera.fov) {
       system.camera.fov = system.config.camera.fov;
       system.camera.updateProjectionMatrix();
     }
     if (system.inFlight) {
       system.inFlight = false;
+      system.camera.clearViewOffset();
       if (system.width > 0 && system.height > 0) {
         system.camera.aspect = system.width / system.height;
         system.camera.updateProjectionMatrix();
@@ -268,6 +307,11 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
     }
     for (const glow of system.coreGlows) glow.uniform.value = glow.baseIntensity;
     if (system.interior) system.interior.group.visible = false;
+    system.lockedReady = false;
+    system.lockedSkip = false;
+    system.lockedDelta = 0;
+    system.lockedInteriorDt = 0;
+    system.lockedFlightKey = '';
   }
 
   function suspend() {
@@ -340,16 +384,17 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
 
   function warmNextSystem({ width, height, headerHeight }) {
     if (systems.length >= PROJECT_GALAXIES.length) return;
-    const composerDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const profile = getDeviceProfile(width, height);
+    const composerDpr = Math.min(window.devicePixelRatio || 1, Math.min(1.5, profile.galaxies.maxDpr));
     const pixelRatio = composerDpr;
     const isCompact = width / Math.max(1, height) < 1.12;
     const config = PROJECT_GALAXIES[systems.length];
-    const system = createSystem(renderer, config, hdr, isCompact);
+    const system = createSystem(renderer, config, hdr, isCompact, profile.galaxies);
     system.focusLight = 1;
     systems.push(system);
     const frame = projectGalaxyFrame(config, width, height, headerHeight);
-    const w = Math.max(1, Math.round(frame.width * composerDpr * PROJECT_ALIGNMENT.lockedScale));
-    const h = Math.max(1, Math.round(frame.height * composerDpr * PROJECT_ALIGNMENT.lockedScale));
+    const w = Math.max(1, Math.round(frame.width * composerDpr));
+    const h = Math.max(1, Math.round(frame.height * composerDpr));
     system.composer.setSize(w, h);
     system.camera.aspect = w / h;
     system.camera.updateProjectionMatrix();
@@ -365,6 +410,14 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
     if (!flightComposer) {
       const { flightW, flightH } = flightDimensions(width, height);
       ensureFlightComposer(flightW, flightH, system.scene, system.camera, config.bloom);
+      flightPass.scene = system.scene;
+      flightPass.camera = system.camera;
+      flightBloom.strength = config.bloom.strength;
+      flightBloom.radius = config.bloom.radius;
+      flightBloom.threshold = config.bloom.threshold;
+      if (system.interior) system.interior.group.visible = true;
+      flightComposer.render(0);
+      if (system.interior) system.interior.group.visible = false;
     }
     return system;
   }
@@ -386,7 +439,8 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
     if (!isTransitioning) syncDetail(detailId);
     const ratioX = gl.drawingBufferWidth / width;
     const ratioY = gl.drawingBufferHeight / height;
-    const composerDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const profile = getDeviceProfile(width, height);
+    const composerDpr = Math.min(window.devicePixelRatio || 1, Math.min(1.5, profile.galaxies.maxDpr));
     const pixelRatio = composerDpr;
     const dt = reducedMotion ? 0 : Math.min(elapsed, 0.05);
     if (!reducedMotion) {
@@ -462,6 +516,11 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
 
           system.inFlight = true;
           system.recedeSkip = false;
+          system.lockedReady = false;
+          system.lockedSkip = false;
+          system.lockedDelta = 0;
+          system.lockedInteriorDt = 0;
+          system.lockedFlightKey = '';
           ensureFlightComposer(flightW, flightH, scene, camera, config.bloom);
           flightPass.scene = scene;
           flightPass.camera = camera;
@@ -472,6 +531,7 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
           system.elapsed += delta;
           camera.fov = depCam.fov;
           camera.aspect = flightW / Math.max(1, flightH);
+          camera.clearViewOffset();
           camera.updateProjectionMatrix();
           camera.position.copy(depCam.position);
           camera.lookAt(depCam.lookAt);
@@ -510,33 +570,73 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
           flightBloom.radius = config.bloom.radius;
           flightBloom.threshold = config.bloom.threshold;
 
-          const lockedH = Math.max(1, Math.round(frame.height * (flightH / Math.max(1, height)) * PROJECT_ALIGNMENT.lockedScale));
           const delta = dt * config.animationSpeed;
-          system.elapsed += delta;
-          const entryCam = computeEntryCamera(system, snapshot, flightW, flightH, lockedH, drift,
-            PROJECT_ALIGNMENT, PROJECT_GALAXY_ENTRY, REFERENCE_HEIGHT);
+          const flightKey = `${config.id}:${flightW}x${flightH}`;
+          let shouldRenderFlight = true;
+          let stepDelta = delta;
+          let interiorDt = dt;
 
-          camera.fov = entryCam.fov;
-          camera.aspect = flightW / Math.max(1, flightH);
-          camera.updateProjectionMatrix();
-          camera.position.copy(entryCam.position);
-          camera.lookAt(entryCam.lookAt);
-
-          for (const model of models) {
-            model.setPixelRatio(entryCam.pointScale);
-            model.update(system.elapsed, delta);
+          if (snapshot.locked) {
+            system.lockedDelta = (system.lockedDelta ?? 0) + delta;
+            system.lockedInteriorDt = (system.lockedInteriorDt ?? 0) + dt;
+            if (!system.lockedReady || system.lockedFlightKey !== flightKey) {
+              shouldRenderFlight = true;
+              system.lockedSkip = true;
+              system.lockedReady = true;
+              system.lockedFlightKey = flightKey;
+            } else {
+              shouldRenderFlight = !system.lockedSkip;
+              system.lockedSkip = !system.lockedSkip;
+            }
+            if (shouldRenderFlight) {
+              stepDelta = system.lockedDelta;
+              interiorDt = system.lockedInteriorDt;
+              system.lockedDelta = 0;
+              system.lockedInteriorDt = 0;
+            }
+          } else {
+            system.lockedReady = false;
+            system.lockedSkip = false;
+            system.lockedDelta = 0;
+            system.lockedInteriorDt = 0;
+            system.lockedFlightKey = '';
           }
-          for (const glow of coreGlows) glow.uniform.value = glow.baseIntensity * entryCam.coreFade;
 
-          system.interior.update(camera, dt, snapshot.interiorSpeed, snapshot.interiorOpacity,
-            snapshot.starStreak, flightDpr, reducedMotion);
+          if (shouldRenderFlight) {
+            system.elapsed += stepDelta;
+            const entryCam = computeEntryCamera(system, snapshot, frame, flightW, flightH, width, height, drift,
+              PROJECT_ALIGNMENT, PROJECT_GALAXY_ENTRY, REFERENCE_HEIGHT);
 
-          renderer.toneMappingExposure = config.exposure * entryCam.galaxyBrightness;
-          flightComposer.render(delta);
+            camera.fov = entryCam.fov;
+            camera.aspect = flightW / Math.max(1, flightH);
+            if (Math.abs(entryCam.viewOffsetX) > 0.01 || Math.abs(entryCam.viewOffsetY) > 0.01) {
+              camera.setViewOffset(width, height, entryCam.viewOffsetX, entryCam.viewOffsetY, width, height);
+            } else {
+              if (camera.view) camera.clearViewOffset();
+              camera.updateProjectionMatrix();
+            }
+            camera.position.copy(entryCam.position);
+            camera.lookAt(entryCam.lookAt);
 
-          if (hud && !snapshot.locked && snapshot.bracketOpacity > 0.01) {
-            const fullFrame = { x: 0, y: 0, width, height };
-            hud.position(config.id, projectTargetGeometry(system.targetGeometry, camera, fullFrame, false), width, height, false);
+            const pFade = 1 - snapshot.approachProgress * snapshot.approachProgress * (3 - 2 * snapshot.approachProgress);
+            parallax.rotation.set(pointer.y * 0.03 * pFade, pointer.x * 0.045 * pFade, 0);
+
+            for (const model of models) {
+              model.setPixelRatio(entryCam.pointScale);
+              model.update(system.elapsed, stepDelta);
+            }
+            for (const glow of coreGlows) glow.uniform.value = glow.baseIntensity * entryCam.coreFade;
+
+            system.interior.update(camera, interiorDt, snapshot.interiorSpeed, snapshot.interiorOpacity,
+              snapshot.starStreak, flightDpr, reducedMotion);
+
+            renderer.toneMappingExposure = config.exposure * entryCam.galaxyBrightness;
+            flightComposer.render(stepDelta);
+
+            if (hud && !snapshot.locked && snapshot.bracketOpacity > 0.01) {
+              const fullFrame = { x: 0, y: 0, width, height };
+              hud.position(config.id, projectTargetGeometry(system.targetGeometry, camera, fullFrame, false), width, height, false);
+            }
           }
 
           renderer.setRenderTarget(null);
@@ -556,8 +656,8 @@ export function createProjectGalaxyLayer(gl, targetHost, onTargetChange, onArriv
           : null;
         const w = Math.max(1, Math.round(frame.width * ratioX));
         const h = Math.max(1, Math.round(frame.height * ratioY));
-        const targetW = Math.max(1, Math.round(frame.width * composerDpr * PROJECT_ALIGNMENT.lockedScale));
-        const targetH = Math.max(1, Math.round(frame.height * composerDpr * PROJECT_ALIGNMENT.lockedScale));
+        const targetW = Math.max(1, Math.round(frame.width * composerDpr));
+        const targetH = Math.max(1, Math.round(frame.height * composerDpr));
         const resized = targetW !== system.width || targetH !== system.height || pixelRatio !== system.pixelRatio;
         if (resized) {
           composer.setSize(targetW, targetH);

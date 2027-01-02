@@ -2,6 +2,7 @@
   max-width: min(32rem, 48%);
   display: flex;
   flex-direction: column;
+  padding-block: clamp(var(--space-24), 7svh, var(--space-96)) clamp(var(--space-16), 5svh, var(--space-64));
   animation: contact-reveal var(--contact-reveal-duration, 420ms) var(--ease-enter) both;
 }
 
@@ -118,8 +119,8 @@
 }
 
 @keyframes contact-reveal {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: none; }
+  from { opacity: 0; transform: translate3d(0, 10px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 @media (max-width: 1024px) {
@@ -140,6 +141,12 @@
     min-height: 58px;
     --target-highlight-inline-inset: 0px;
     --target-corner-gap: 2px;
+  }
+}
+
+@media (max-width: 400px) {
+  .contact-copy {
+    padding: 0 var(--space-12, 12px);
   }
 }
 

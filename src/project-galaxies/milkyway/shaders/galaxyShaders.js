@@ -65,7 +65,7 @@ export const STAR_VERTEX_SHADER = /* glsl */ `
     float sizePx = aSize * uPixelRatio * uSizeScale * (290.0 / dist);
     float nearFade = smoothstep(0.25, 1.8, -mvPosition.z);
     vSubpixel = clamp(sizePx / 0.9, 0.35, 1.0) * nearFade;
-    gl_PointSize = clamp(sizePx, 0.9, 28.0);
+    gl_PointSize = clamp(sizePx, 0.9, 14.0);
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
@@ -132,7 +132,7 @@ export const NEBULA_VERTEX_SHADER = /* glsl */ `
     vAlpha = aAlpha * smoothstep(0.8, 3.6, -mvPosition.z);
 
     float sizePx = aSize * uPixelRatio * uSizeScale * (320.0 / dist);
-    gl_PointSize = clamp(sizePx, 2.0, 180.0);
+    gl_PointSize = clamp(sizePx, 2.0, 88.0);
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
@@ -198,7 +198,7 @@ export const DUST_VERTEX_SHADER = /* glsl */ `
     vAlpha = aAlpha * smoothstep(0.8, 3.6, -mvPosition.z);
 
     float sizePx = aSize * uPixelRatio * uSizeScale * (320.0 / dist);
-    gl_PointSize = clamp(sizePx, 2.0, 160.0);
+    gl_PointSize = clamp(sizePx, 2.0, 80.0);
     gl_Position = projectionMatrix * mvPosition;
   }
 `;

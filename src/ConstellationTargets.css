@@ -2,6 +2,7 @@
   position: fixed;
   inset: 0;
   z-index: 1;
+  contain: style;
   pointer-events: none;
 }
 
@@ -25,6 +26,7 @@
   position: absolute;
   top: 0;
   left: 0;
+  will-change: transform;
 }
 
 .constellation-targets[data-focus]:not([data-focus="overview"]) .constellation-target__hit,
@@ -63,7 +65,7 @@
   gap: 3px;
   min-width: 44px;
   min-height: 44px;
-  max-width: min(14rem, 52vw);
+  max-width: min(17rem, 58vw);
   padding: 4px 8px;
   line-height: 1.25;
   text-align: center;
@@ -81,7 +83,8 @@
   font-size: var(--font-size-small);
   font-weight: var(--font-weight-medium);
   letter-spacing: 0.04em;
-  white-space: nowrap;
+  white-space: normal;
+  text-wrap: balance;
 }
 
 .constellation-target__dates {
@@ -100,7 +103,8 @@
   transform: translateY(var(--constellation-label-shift));
   transition: opacity var(--constellation-label-duration) var(--ease-interaction),
     transform var(--constellation-label-duration) var(--ease-interaction);
-  white-space: nowrap;
+  white-space: normal;
+  text-wrap: balance;
 }
 
 .constellation-target[data-active] .constellation-target__corners,

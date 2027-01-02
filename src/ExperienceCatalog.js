@@ -1,29 +1,21 @@
 /**
- * Centralized Experience catalog linking each professional milestone to its
- * constellation star. Replace the placeholder strings below with your real
- * experience details — no history, dates, or qualifications are fabricated.
- *
- * To add another milestone:
- *   1. Append a new entry with a unique `id` and `experienceId`.
- *   2. Set `star.position` ({ x, y, z } normalized in [0..1, 0..1, -1..1]).
- *   3. Link neighboring star IDs in `connectedTo`.
+ * Centralized Experience catalog linking each milestone to its constellation star.
+ * Edit text, dates, roles, locations, skills, or star positions here.
+ * Optional fields left empty are omitted automatically from the interface.
  */
 export const EXPERIENCES = [
   {
     id: 'exp-1',
     experienceId: 'experience-1',
-    organization: 'Experience 01',
-    role: 'Role Title',
-    startDate: 'Start',
-    endDate: 'End',
-    employmentType: '',
-    location: '',
-    description: '',
-    responsibilities: [],
-    contributions: [],
-    achievements: [],
-    skills: [],
-    links: [],
+    organization: 'Home Network Installation',
+    role: '',
+    dateRange: 'July 6–23, 2025',
+    startDate: '',
+    endDate: '',
+    employmentType: 'Independent Project',
+    location: 'Calgary, Canada',
+    description: 'Installed and configured a residential network, including Ethernet cabling, network switches, Wi-Fi segmentation and access controls.',
+    skills: ['Networking', 'Ethernet', 'Network Configuration'],
     connectedTo: ['exp-2'],
     star: {
       position: { x: 0.24, y: 0.66, z: -0.18 },
@@ -39,18 +31,15 @@ export const EXPERIENCES = [
   {
     id: 'exp-2',
     experienceId: 'experience-2',
-    organization: 'Experience 02',
-    role: 'Role Title',
-    startDate: 'Start',
-    endDate: 'End',
+    organization: 'NearID',
+    role: 'Security Analyst',
+    dateRange: '',
+    startDate: 'April 2026',
+    endDate: 'Present',
     employmentType: '',
     location: '',
-    description: '',
-    responsibilities: [],
-    contributions: [],
-    achievements: [],
-    skills: [],
-    links: [],
+    description: 'Collaborating on website security assessments and product code reviews for an independent technology initiative.',
+    skills: ['Application Security', 'Code Review', 'Tailscale'],
     connectedTo: ['exp-1', 'exp-3'],
     star: {
       position: { x: 0.56, y: 0.34, z: 0.22 },
@@ -66,18 +55,15 @@ export const EXPERIENCES = [
   {
     id: 'exp-3',
     experienceId: 'experience-3',
-    organization: 'Experience 03',
-    role: 'Role Title',
-    startDate: 'Start',
-    endDate: 'End',
-    employmentType: '',
+    organization: 'Orion — University of Winnipeg',
+    role: 'Technical Lead',
+    dateRange: '',
+    startDate: '',
+    endDate: '',
+    employmentType: 'Senior Systems Development Project',
     location: '',
-    description: '',
-    responsibilities: [],
-    contributions: [],
-    achievements: [],
-    skills: [],
-    links: [],
+    description: 'Contributing to the development of a research ethics review system, with a focus on backend architecture, access control and security.',
+    skills: ['Backend Development', 'System Architecture', 'Threat Modelling', 'RBAC'],
     connectedTo: ['exp-2'],
     star: {
       position: { x: 0.81, y: 0.60, z: -0.06 },
@@ -93,8 +79,10 @@ export const EXPERIENCES = [
 ];
 
 export function formatExperienceDateRange(experience) {
+  const explicit = experience?.dateRange?.trim() ?? '';
+  if (explicit) return explicit;
   const start = experience?.startDate?.trim() ?? '';
   const end = experience?.endDate?.trim() ?? '';
-  if (start && end) return `${start} — ${end}`;
+  if (start && end) return `${start} – ${end}`;
   return start || end || '';
 }

@@ -43,14 +43,17 @@ function buildFlightTimeline(entryConfig) {
   };
 }
 
-function sampleFlightMetrics(timeMs, tl, entryConfig) {
+function sampleFlightMetrics(timeMs, tl, entryConfig, alignConfig) {
   const t = Math.max(0, Math.min(tl.totalFlightMs, timeMs));
-  const overall = clampUnit(t / Math.max(1, tl.totalFlightMs));
+  const u = clampUnit(t / Math.max(1, tl.totalFlightMs));
 
   const accT = clampUnit((t - tl.accStart) / Math.max(1, tl.accEnd - tl.accStart));
-  const appT = clampUnit((t - tl.appStart) / Math.max(1, tl.appEnd - tl.appStart));
-  const entT = clampUnit((t - tl.entStart) / Math.max(1, tl.entEnd - tl.entStart));
   const decT = clampUnit((t - tl.decStart) / Math.max(1, tl.decEnd - tl.decStart));
+
+  const alignMs = Math.max(1, Math.min(tl.totalFlightMs * 0.72, alignConfig.cameraAlignmentMs));
+  const alignProgress = getEasing(alignConfig.cameraEasing)(clampUnit(t / alignMs));
+  const confirmMs = Math.max(0, alignConfig.targetConfirmationMs);
+  const confirming = t < confirmMs;
 
   let flightPhase = 'acceleration';
   if (t >= tl.totalFlightMs) flightPhase = 'arrived';
@@ -69,20 +72,22 @@ function sampleFlightMetrics(timeMs, tl, entryConfig) {
     * (1 - smoothstep(decT));
   const starStreak = entryConfig.starStreakIntensity * streakEnvelope;
 
-  // Continuous forward approach curve from aligned overview into the spiral arm
-  const approachProgress = smoothstep(clampUnit(0.18 * accT + 0.54 * appT + 0.28 * entT));
+  // One continuous S-curve from overview straight into the spiral arm (zero pause at center)
+  const approachProgress = smoothstep(u);
 
-  // Smooth interior environment fade-in across Entry -> Deceleration
-  const entryProgress = smoothstep(clampUnit(0.75 * entT + 0.25 * decT));
+  // Smooth interior environment fade-in across Approach/Entry into Arrival
+  const entryProgress = smoothstep(clampUnit((u - 0.42) / 0.54));
 
-  // Fade out remaining targeting brackets cleanly across the first half of Acceleration
-  const bracketOpacity = 1 - smoothstep(clampUnit(accT / 0.55));
+  // Brief confirmation pulse while already moving, then smooth fade-out
+  const bracketOpacity = 1 - smoothstep(clampUnit((t - confirmMs * 0.6) / 260));
 
   return {
     flightPhase,
-    flightProgress: overall,
+    flightProgress: u,
+    alignProgress,
     approachProgress,
     entryProgress,
+    confirming,
     bracketOpacity,
     starSpeed,
     starStreak,
@@ -103,6 +108,8 @@ export function createProjectAlignment(alignConfig = PROJECT_ALIGNMENT, entryCon
   let flightProgress = 0;
   let returnStartAlign = 0;
   let returnStartFlight = 0;
+  let returnStartApproach = 0;
+  let confirming = false;
 
   let flightPhase = 'none';
   let approachProgress = 0;
@@ -125,8 +132,7 @@ export function createProjectAlignment(alignConfig = PROJECT_ALIGNMENT, entryCon
 
   function buildSnapshot() {
     const turnArc = Math.sin(Math.PI * alignProgress);
-    const fullscreen = phase === 'flight' || phase === 'arrived' ||
-      (phase === 'returning' && flightProgress > 0.001);
+    const fullscreen = phase === 'flight' || phase === 'arrived' || phase === 'returning';
     return {
       phase,
       flightPhase,
@@ -144,7 +150,7 @@ export function createProjectAlignment(alignConfig = PROJECT_ALIGNMENT, entryCon
       interiorSpeed,
       fullscreen,
       interactionLocked: phase !== 'overview',
-      confirming: phase === 'confirming',
+      confirming,
       locked: phase === 'arrived',
       animating: phase !== 'overview' && phase !== 'arrived',
       showBackControl: phase === 'arrived',
@@ -155,6 +161,7 @@ export function createProjectAlignment(alignConfig = PROJECT_ALIGNMENT, entryCon
   function snapToArrived() {
     phase = 'arrived';
     flightPhase = 'arrived';
+    confirming = false;
     phaseElapsed = 0;
     labelElapsed = 0;
     alignProgress = 1;
@@ -171,6 +178,7 @@ export function createProjectAlignment(alignConfig = PROJECT_ALIGNMENT, entryCon
 
   function snapToOverview() {
     phase = 'overview';
+    confirming = false;
     selectedId = null;
     phaseElapsed = 0;
     labelElapsed = 0;
@@ -186,10 +194,11 @@ export function createProjectAlignment(alignConfig = PROJECT_ALIGNMENT, entryCon
     if (reducedMotion) {
       snapToArrived();
     } else {
-      phase = 'confirming';
+      phase = 'flight';
       phaseElapsed = 0;
       labelElapsed = 0;
       alignProgress = 0;
+      confirming = Math.max(0, alignConfig.targetConfirmationMs) > 0;
       labelOpacity = 1;
       bracketOpacity = 1;
       clearFlightState();
@@ -203,10 +212,12 @@ export function createProjectAlignment(alignConfig = PROJECT_ALIGNMENT, entryCon
       snapToOverview();
     } else {
       phase = 'returning';
+      confirming = false;
       phaseElapsed = 0;
       labelElapsed = 0;
       returnStartAlign = alignProgress;
       returnStartFlight = flightProgress;
+      returnStartApproach = approachProgress;
       starSpeed = 0;
       starStreak = 0;
     }
@@ -224,7 +235,7 @@ export function createProjectAlignment(alignConfig = PROJECT_ALIGNMENT, entryCon
 
   function step(elapsed, reducedMotion = false) {
     if (reducedMotion) {
-      if (phase === 'confirming' || phase === 'aligning' || phase === 'flight') {
+      if (phase === 'flight') {
         snapToArrived();
       } else if (phase === 'returning') {
         snapToOverview();
@@ -234,48 +245,22 @@ export function createProjectAlignment(alignConfig = PROJECT_ALIGNMENT, entryCon
 
     const dt = Math.min(0.05, Math.max(0, elapsed)) * 1000;
     const ease = getEasing(alignConfig.cameraEasing);
-    const confirmMs = Math.max(0, alignConfig.targetConfirmationMs);
     const labelFadeMs = Math.max(1, alignConfig.labelFadeMs);
-    const alignMs = Math.max(1, alignConfig.cameraAlignmentMs);
     const tl = flightTimeline;
     const returnMs = Math.max(1, entryConfig.returnDurationMs ?? alignConfig.returnDurationMs);
 
-    if (phase === 'confirming' || phase === 'aligning' || phase === 'flight') {
+    if (phase === 'flight') {
       labelElapsed += dt;
       labelOpacity = 1 - smoothstep(clampUnit(labelElapsed / labelFadeMs));
-    }
 
-    if (phase === 'confirming') {
       phaseElapsed += dt;
-      alignProgress = 0;
-      bracketOpacity = 1;
-      clearFlightState();
-      if (phaseElapsed >= confirmMs) {
-        phase = 'aligning';
-        phaseElapsed -= confirmMs;
-      }
-    }
-
-    if (phase === 'aligning') {
-      phaseElapsed += dt;
-      const t = clampUnit(phaseElapsed / alignMs);
-      alignProgress = ease(t);
-      bracketOpacity = 1;
-      if (phaseElapsed >= alignMs) {
-        phase = 'flight';
-        phaseElapsed -= alignMs;
-        alignProgress = 1;
-      }
-    }
-
-    if (phase === 'flight') {
-      phaseElapsed += dt;
-      alignProgress = 1;
-      const m = sampleFlightMetrics(phaseElapsed, tl, entryConfig);
+      const m = sampleFlightMetrics(phaseElapsed, tl, entryConfig, alignConfig);
       flightPhase = m.flightPhase;
       flightProgress = m.flightProgress;
+      alignProgress = m.alignProgress;
       approachProgress = m.approachProgress;
       entryProgress = m.entryProgress;
+      confirming = m.confirming;
       bracketOpacity = m.bracketOpacity;
       starSpeed = m.starSpeed;
       starStreak = m.starStreak;
@@ -287,19 +272,17 @@ export function createProjectAlignment(alignConfig = PROJECT_ALIGNMENT, entryCon
     } else if (phase === 'returning') {
       phaseElapsed += dt;
       const t = clampUnit(phaseElapsed / returnMs);
-      // Reverse flight smoothly (0 -> 0.62), overlapping with the pull-back to overview (0.36 -> 1.0)
-      const flightWindow = clampUnit(t / 0.62);
-      const flightRet = 1 - smoothstep(flightWindow);
-      const alignRet = 1 - ease(clampUnit((t - 0.36) / 0.64));
-      flightProgress = returnStartFlight * flightRet;
-      approachProgress = flightProgress;
-      entryProgress = smoothstep(clampUnit((flightProgress - 0.25) / 0.75));
-      alignProgress = returnStartAlign * alignRet;
+      // One uninterrupted reverse pull-out, swinging back to the overview slot as you emerge
+      const retEase = smoothstep(t);
+      approachProgress = returnStartApproach * (1 - retEase);
+      flightProgress = returnStartFlight * (1 - retEase);
+      alignProgress = returnStartAlign * (1 - ease(clampUnit((t - 0.22) / 0.78)));
+      entryProgress = smoothstep(clampUnit((approachProgress - 0.22) / 0.72));
       interiorOpacity = entryProgress;
-      interiorSpeed = -entryConfig.interiorDriftSpeed * (1 + 2.5 * Math.sin(Math.PI * flightWindow)) * entryProgress;
+      interiorSpeed = -entryConfig.interiorDriftSpeed * (1 + 2.5 * Math.sin(Math.PI * t)) * entryProgress;
       starSpeed = 0;
       starStreak = 0;
-      flightPhase = flightProgress > 0.01 ? 'deceleration' : 'none';
+      flightPhase = approachProgress > 0.01 ? 'deceleration' : 'none';
 
       const returnLabelFadeMs = Math.max(labelFadeMs, 280);
       const fadeStart = Math.max(0, returnMs - returnLabelFadeMs);
@@ -326,9 +309,8 @@ export function createProjectAlignment(alignConfig = PROJECT_ALIGNMENT, entryCon
 
 export function computeAlignedView(selectedFrame, frame, isSelected, snapshot, width, height, headerHeight,
   drift = [0, 0], config = PROJECT_ALIGNMENT) {
-  const availableHeight = Math.max(1, height - headerHeight);
   const centerX = width / 2;
-  const centerY = headerHeight + availableHeight / 2;
+  const centerY = height / 2;
   const selX = selectedFrame.x + selectedFrame.width / 2;
   const selY = selectedFrame.y + selectedFrame.height / 2;
   const dx = centerX - selX;
@@ -371,22 +353,31 @@ const _lookEnd = new THREE.Vector3();
 const _arrivalDir = new THREE.Vector3();
 const _fwdDir = new THREE.Vector3();
 
-export function computeEntryCamera(system, snapshot, fullW, fullH, lockedH, drift = [0, 0],
+export function computeEntryCamera(system, snapshot, selectedFrame, fullW, fullH, cssW, cssH, drift = [0, 0],
   alignConfig = PROJECT_ALIGNMENT, entryConfig = PROJECT_GALAXY_ENTRY, referenceHeight = 960) {
   const { config, baseCameraTarget, baseCameraOffset, baseCameraRight, baseCameraUp, galaxyRadius } = system;
   const baseFov = config.camera.fov;
   const baseFovRad = THREE.MathUtils.degToRad(baseFov);
 
-  // Mathematically exact FOV at flightProgress=0 so the fullscreen handoff matches the locked frame pixel-for-pixel
-  const heightRatio = Math.max(1, fullH) / Math.max(1, lockedH);
+  // Match the exact overview galaxy size and screen position at t = 0 using off-axis frustum shift + FOV
+  const selX = selectedFrame ? selectedFrame.x + selectedFrame.width * 0.5 : cssW * 0.5;
+  const selY = selectedFrame ? selectedFrame.y + selectedFrame.height * 0.5 : cssH * 0.5;
+  const frameH = Math.max(1, selectedFrame ? selectedFrame.height : cssH);
   const tanHalfBase = Math.tan(baseFovRad * 0.5);
-  const fov0 = THREE.MathUtils.radToDeg(2 * Math.atan(tanHalfBase * heightRatio));
+  const tanHalfFov0 = tanHalfBase * (Math.max(1, cssH) / frameH);
+  const isPortrait = cssW / Math.max(1, cssH) < 0.95;
+  const tanHalfArrival = Math.tan(THREE.MathUtils.degToRad(entryConfig.arrivalFov + (isPortrait ? 7 : 0)) * 0.5);
+
   const approach = snapshot.approachProgress;
   const entry = snapshot.entryProgress;
 
-  const fov = fov0 + (entryConfig.arrivalFov - fov0) * smoothstep(approach);
-  const fovRad = THREE.MathUtils.degToRad(fov);
-  const tanHalfFov = Math.tan(fovRad * 0.5);
+  // Geometric focal-length blend for perceptually constant zoom speed across desktop & portrait mobile
+  const tanHalfFov = tanHalfFov0 * (tanHalfArrival / tanHalfFov0) ** smoothstep(approach);
+  const fov = THREE.MathUtils.radToDeg(2 * Math.atan(tanHalfFov));
+
+  const rem = 1 - snapshot.alignProgress;
+  const viewOffsetX = (cssW * 0.5 - selX) * rem;
+  const viewOffsetY = (cssH * 0.5 - selY) * rem;
 
   const per = entryConfig.perGalaxy?.[config.id] ?? {};
   const arr = per.arrivalPosition ?? entryConfig.arrivalCameraPosition;
@@ -394,8 +385,8 @@ export function computeEntryCamera(system, snapshot, fullW, fullH, lockedH, drif
   const traj = entryConfig.trajectory;
   const R = galaxyRadius ?? 14;
 
-  // P0: exact aligned camera position at the end of Camera Alignment
-  _p0.copy(baseCameraTarget).addScaledVector(baseCameraOffset, 1 - alignConfig.alignmentDistance);
+  // P0: exact overview camera position so the handoff at t = 0 is seamless
+  _p0.copy(baseCameraTarget).add(baseCameraOffset);
 
   // P1: curved off-core spiral-arm waypoint so we never slam through the bright core
   _p1.copy(baseCameraTarget)
@@ -408,7 +399,7 @@ export function computeEntryCamera(system, snapshot, fullW, fullH, lockedH, drif
   _p2.copy(baseCameraTarget)
     .addScaledVector(baseCameraRight, arr[0] * R)
     .addScaledVector(baseCameraUp, arr[1] * R)
-    .addScaledVector(arrivalDir, arr[2] * R);
+    .addScaledVector(arrivalDir, arr[2] * R * (isPortrait ? 1.18 : 1));
 
   // Quadratic Bézier evaluation
   const inv = 1 - approach;
@@ -416,6 +407,13 @@ export function computeEntryCamera(system, snapshot, fullW, fullH, lockedH, drif
     .addScaledVector(_p0, inv * inv)
     .addScaledVector(_p1, 2 * inv * approach)
     .addScaledVector(_p2, approach * approach);
+
+  // Subtle 3D banking parallax arc during the turn that smoothly decays to zero
+  const dxNorm = (cssW * 0.5 - selX) / Math.max(1, cssW);
+  const dyNorm = (cssH * 0.5 - selY) / Math.max(1, cssH);
+  const bank = alignConfig.perspectiveAdjustment * snapshot.turnArc * baseCameraOffset.length() * (1 - approach);
+  _pos.addScaledVector(baseCameraRight, dxNorm * bank);
+  _pos.addScaledVector(baseCameraUp, -dyNorm * bank);
 
   // Preserve subtle spaceship drift inside the galaxy
   const driftWeight = 0.025 * approach;
@@ -435,6 +433,8 @@ export function computeEntryCamera(system, snapshot, fullW, fullH, lockedH, drif
 
   return {
     fov,
+    viewOffsetX,
+    viewOffsetY,
     position: _pos,
     lookAt: _look,
     pointScale,
@@ -553,9 +553,8 @@ export function computeStarfieldSync(selectedFrame, snapshot, width, height, hea
   if (!selectedFrame || snapshot.phase === 'overview') {
     return { focalTarget: null, focalBlend: 0, skyPan: [0, 0], flightSpeed: 0, starStreak: 0 };
   }
-  const availableHeight = Math.max(1, height - headerHeight);
   const centerX = width / 2;
-  const centerY = headerHeight + availableHeight / 2;
+  const centerY = height / 2;
   const selX = selectedFrame.x + selectedFrame.width / 2;
   const selY = selectedFrame.y + selectedFrame.height / 2;
   const dx = centerX - selX;

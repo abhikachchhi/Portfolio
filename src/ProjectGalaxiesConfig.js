@@ -83,7 +83,7 @@ export const PROJECT_GALAXIES = [
     exposure: 1.16,
     frameAspect: 1.63,
     desktop: { position: [0.24, 0.53], scale: 0.38, maxWidth: 0.33, maxHeight: 0.43 },
-    portrait: { position: [0.42, 0.32], scale: 0.34, maxWidth: 0.59, maxHeight: 0.19 },
+    portrait: { position: [0.36, 0.14], scale: 0.36, maxWidth: 0.56, maxHeight: 0.25 },
     depth: 0, orientation: [0, 0, 0], rotation: 1, opacity: 1, animationSpeed: 1
   },
   {
@@ -94,8 +94,8 @@ export const PROJECT_GALAXIES = [
     exposure: 1.18,
     frameAspect: 1.8,
     desktop: { position: [0.73, 0.26], scale: 0.31, maxWidth: 0.36, maxHeight: 0.34 },
-    portrait: { position: [0.58, 0.57], scale: 0.34, maxWidth: 0.60, maxHeight: 0.18 },
-    depth: 0, orientation: [0, 0, 0], rotation: 1, opacity: 1, animationSpeed: 1
+    portrait: { position: [0.64, 0.49], scale: 0.36, maxWidth: 0.58, maxHeight: 0.24 },
+    depth: 0, orientation: [0, 0, -0.96], rotation: 1, opacity: 1, animationSpeed: 1
   },
   {
     ...projectById.get('antennae'),
@@ -106,7 +106,7 @@ export const PROJECT_GALAXIES = [
     exposure: 1.18,
     frameAspect: 1.5,
     desktop: { position: [0.69, 0.69], scale: 0.36, maxWidth: 0.33, maxHeight: 0.35 },
-    portrait: { position: [0.46, 0.79], scale: 0.40, maxWidth: 0.62, maxHeight: 0.20 },
+    portrait: { position: [0.40, 0.83], scale: 0.38, maxWidth: 0.58, maxHeight: 0.25 },
     depth: 0, orientation: [0, 0, 0], rotation: 1, opacity: 1, animationSpeed: 1
   }
 ];
